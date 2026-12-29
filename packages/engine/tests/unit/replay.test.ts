@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createGame, replayEvents, type ReplayMeta } from '../../src';
-import { act, createLobby, testScript } from '../helpers';
+import { act, createLobby, ctxFor, testScript } from '../helpers';
 import type { GameEvent, GameTruth, ParsedCommand } from '@botc/contracts';
 
 interface Journal {
@@ -91,6 +91,34 @@ describe('事件重放', () => {
     expect(replayed.seats[2]!.nominatedToday).toBe(true);
     expect(replayed.executions).toEqual(journal.state.executions);
     expect(replayed.executions.at(-1)).toEqual({ day: 1, seat: 3, reason: 'highest' });
+  });
+
+  it('发牌清空公聊：标记随事件恢复，等待厅消息重放后仍不可见', () => {
+    const created = createGame(
+      { id: 'game-1', roomCode: 'ABC123', scriptId: 'tb-test', seatCount: 5 },
+      ctxFor('st', { kind: 'st' }),
+    );
+    let state = created.state;
+    const events: GameEvent[] = [...created.events];
+    const step = (actor: string, type: ParsedCommand['type'], payload: unknown, now: number) => {
+      const result = act(state, actor, type, payload, { now });
+      if (!result.ok) throw new Error(`${type} 失败: ${result.error.code}`);
+      state = result.state;
+      events.push(...result.events);
+    };
+    for (let seat = 1; seat <= 5; seat += 1) step(`p${seat}`, 'seat.take', { seat }, 1_000);
+    step('p1', 'chat.send', { channel: 'public', text: '大厅闲聊' }, 2_000);
+    step('st', 'game.deal', {}, 5_000);
+
+    const replayed = replayEvents(metaOf(state), events);
+    expect(replayed.publicChatClearedAt).toBe(5_000);
+    const visible = replayed.chats.filter(
+      (message) =>
+        message.channel === 'public' && message.at >= (replayed.publicChatClearedAt ?? 0),
+    );
+    expect(visible).toEqual([]);
+    // 只打标记不删行：复盘仍看得到等待厅聊天。
+    expect(replayed.chats.map((message) => message.text)).toContain('大厅闲聊');
   });
 
   it('重复或缺失序号直接拒绝，不返回残缺状态', () => {

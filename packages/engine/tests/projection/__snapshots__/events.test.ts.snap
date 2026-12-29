@@ -123,6 +123,13 @@ exports[`事件越权基线（全部事件类型） > 每种事件的载荷键�
     ],
     "visibility": "public",
   },
+  "PublicChatCleared": {
+    "keys": [
+      "clearedAt",
+      ".clearedAt",
+    ],
+    "visibility": "public",
+  },
   "RoleAcked": {
     "keys": [
       "seat",

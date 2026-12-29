@@ -51,6 +51,7 @@ export const EVENT_TYPES = [
   'SeatDied',
   'TokenAdded',
   'ChatMessageSent',
+  'PublicChatCleared',
   'WhisperInvited',
   'WhisperOpened',
   'WhisperDeclined',
@@ -119,6 +120,11 @@ export interface EventPayloads {
     /** 系统消息（耳语开始/结束等），`senderSeat` 恒为 null。 */
     system?: boolean;
   };
+  /**
+   * 发牌离开等待厅时清空公共频道。**不删除任何 `chats` 行**：投影与历史查询都按
+   * 这个时间点截断，保证重连/复盘口径一致。
+   */
+  PublicChatCleared: { clearedAt: number };
   WhisperInvited: { inviteId: string; fromSeat: number; toSeat: number };
   WhisperOpened: { whisperId: string; a: number; b: number };
   WhisperDeclined: { inviteId: string; fromSeat: number };

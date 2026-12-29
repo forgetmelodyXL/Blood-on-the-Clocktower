@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { GameView } from '@botc/contracts';
 import * as api from '../../api';
 import { COPY } from '../../lib/copy';
+import { ChatPanel } from '../chat/ChatPanel';
 import { AppShell } from '../shell/AppShell';
 import { SeatRing } from '../grimoire/SeatRing';
 import { PlayerList } from '../lobby/PlayerList';
@@ -9,8 +10,16 @@ import { ScriptCard } from '../lobby/ScriptCard';
 import { LobbyHint, RoomBanner, RoomTopBar } from './RoomChrome';
 import type { RoomBase } from './types';
 
-/** 等待厅：左（中栏）为环形座位，右栏是玩家 / 剧本 / 开局操作。 */
-export function LobbyRoom({ view, busy, offline, chrome, onCommand }: RoomBase) {
+/** 等待厅：左公聊 / 中环形座位 / 右玩家、剧本与开局操作。 */
+export function LobbyRoom({
+  view,
+  busy,
+  offline,
+  liveMessages,
+  chrome,
+  onCommand,
+  onSend,
+}: RoomBase) {
   const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [scriptVersion, setScriptVersion] = useState<number | null>(null);
@@ -82,6 +91,15 @@ export function LobbyRoom({ view, busy, offline, chrome, onCommand }: RoomBase) 
         mode="lobby"
         topbar={<RoomTopBar view={view} chrome={chrome} />}
         banner={<RoomBanner view={view} chrome={chrome} />}
+        left={
+          <ChatPanel
+            gameId={view.gameId}
+            view={view}
+            liveMessages={liveMessages}
+            offline={offline}
+            onSend={onSend}
+          />
+        }
         center={
           <section className="panel seat-panel" data-testid="lobby-seats">
             <header className="panel-head">

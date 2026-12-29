@@ -538,7 +538,8 @@ textarea {
 }
 
 .shell-lobby .arena {
-  grid-template-columns: minmax(0, 1fr) var(--rail-right-w);
+  /* 等待厅：左公聊 / 中环形座位 / 右玩家与开局操作 */
+  grid-template-columns: minmax(var(--chat-min-w), 1fr) minmax(0, 1.2fr) var(--rail-right-w);
 }
 
 .shell-spectator .arena {
@@ -2692,6 +2693,11 @@ textarea {
     border-right: 0;
     border-left: 0;
     border-bottom: var(--stroke-hairline) solid var(--border-subtle);
+  }
+
+  /* 堆叠布局下聊天栏没有栅格高度，给它一个下限，面板才能滚动。 */
+  .shell-lobby .rail-left {
+    min-height: 22rem;
   }
 
   .center {

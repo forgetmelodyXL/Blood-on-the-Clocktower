@@ -330,3 +330,90 @@ describe('聊天历史接口（M6）', () => {
     }
   });
 });
+
+describe('等待厅公聊', () => {
+  it('三视角都能发言，发牌后公聊清空但复盘仍保留', async () => {
+    const st = await registerAccount(server.app, `ch_lobby_${Date.now().toString(36).slice(-6)}`);
+    const created = await server.app.inject({
+      method: 'POST',
+      url: '/api/games',
+      headers: { cookie: st.cookie },
+      payload: { nickname: 'ST' },
+    });
+    const { gameId, roomCode } = created.json<{ gameId: string; roomCode: string }>();
+
+    const p1 = await guest(server.app, 'L1');
+    const p2 = await guest(server.app, 'L2');
+    for (const [cookie, seat, nickname] of [
+      [p1, 1, 'L1'],
+      [p2, 2, 'L2'],
+    ] as const) {
+      await server.app.inject({
+        method: 'POST',
+        url: `/api/games/${roomCode}/join`,
+        headers: { cookie },
+        payload: { nickname },
+      });
+      await server.app.inject({
+        method: 'POST',
+        url: `/api/games/${gameId}/seat`,
+        headers: { cookie },
+        payload: { seat },
+      });
+    }
+    const spectator = await guest(server.app, 'LSP');
+
+    for (const [cookie, text] of [
+      [st.cookie, '说书人欢迎'],
+      [p1, '玩家报到'],
+      [spectator, '旁观路过'],
+    ] as const) {
+      const sent = await command(server.app, cookie, gameId, 'chat.send', {
+        channel: 'public',
+        text,
+      });
+      expect(sent.statusCode).toBe(200);
+    }
+
+    const page = async (cookie: string) => {
+      const response = await server.app.inject({
+        method: 'GET',
+        url: `/api/games/${gameId}/chats?channel=public&limit=50`,
+        headers: { cookie },
+      });
+      expect(response.statusCode).toBe(200);
+      return response
+        .json<{ messages: Array<{ text: string }> }>()
+        .messages.map((message) => message.text);
+    };
+    expect((await page(spectator)).sort()).toEqual(['说书人欢迎', '玩家报到', '旁观路过'].sort());
+
+    // 清空标记用毫秒时间戳，先让等待厅消息落在它之前一毫秒以上。
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const dealt = await command(server.app, st.cookie, gameId, 'game.deal');
+    expect(dealt.statusCode).toBe(200);
+
+    expect(await page(p1)).toEqual([]);
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const fresh = await command(server.app, st.cookie, gameId, 'chat.send', {
+      channel: 'public',
+      text: '入夜旁白',
+    });
+    expect(fresh.statusCode).toBe(200);
+    expect(await page(p1)).toEqual(['入夜旁白']);
+
+    // 清空只影响投影与历史分页：复盘导出仍带等待厅公聊。
+    const review = await server.app.inject({
+      method: 'GET',
+      url: `/api/games/${gameId}/review`,
+      headers: { cookie: p1 },
+    });
+    expect(review.statusCode).toBe(200);
+    const texts = review
+      .json<{ review: { chat: Array<{ text: string | null }> } }>()
+      .review.chat.map((message) => message.text);
+    expect(texts).toContain('玩家报到');
+    expect(texts).toContain('旁观路过');
+  });
+});

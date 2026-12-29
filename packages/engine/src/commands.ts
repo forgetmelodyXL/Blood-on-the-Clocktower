@@ -286,7 +286,10 @@ function dealRoles(
   }
 
   state.day = 1;
+  // 发牌即离开等待厅：公共频道从第一天重新开始。历史只打时间标记，不删聊天记录。
+  state.publicChatClearedAt = ctx.now;
   buildNightQueue(state, ctx, emit);
+  emit('PublicChatCleared', { clearedAt: ctx.now }, 'public');
   emit('RolesDealt', { count: occupied.length }, 'public');
   setPhase(state, 'night', ctx, emit, 1);
   return null;

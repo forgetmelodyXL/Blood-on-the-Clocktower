@@ -36,6 +36,9 @@ export function planChannels(truth: GameTruth, seat: number, viewerKind?: Viewer
     const nightLocked = phase === 'night' && truth.settings.publicChatLockedAtNight;
     // 公共频道：夜间对玩家只读（不踢出，历史与滚动仍可读），说书人任何时候可写。
     add(group('public'), kind === 'st' || (!nightLocked && kind === 'player'));
+  } else {
+    // 等待厅公聊：玩家 / 说书人 / 旁观者都可读可写（发牌后由 `PublicChatCleared` 清空）。
+    add(group('public'), true);
   }
 
   // 公告：所有人可读、只有说书人可写；旁观者也读得到，避免"公告只在魔典里"。

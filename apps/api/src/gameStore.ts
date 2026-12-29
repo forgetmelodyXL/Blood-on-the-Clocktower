@@ -397,7 +397,13 @@ export class GameStore {
     if (!plan.text.some((item) => channelIdKey(item.channel) === channel)) {
       return { ok: false, error: { code: 'CHANNEL_CLOSED', message: '当前不可查看该频道' } };
     }
-    const rows = await this.options.games.loadChats(gameId, { channel, before, limit });
+    const rows = await this.options.games.loadChats(gameId, {
+      channel,
+      before,
+      limit,
+      // 只对公共频道应用清空标记：发牌后的公聊从零开始，等待厅记录仅留在复盘里。
+      after: channel === 'public' ? live.state.publicChatClearedAt : null,
+    });
     const hasMore = rows.length > limit;
     const page = hasMore ? rows.slice(0, limit) : rows;
     return {

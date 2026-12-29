@@ -774,6 +774,13 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
     "canOpenWhisper": false,
     "text": [
       {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
         "canWrite": false,
         "channel": {
           "id": "st-announce",
@@ -799,6 +806,13 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
   "lobby:player3": {
     "canOpenWhisper": false,
     "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
       {
         "canWrite": false,
         "channel": {
@@ -840,6 +854,13 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
     "canOpenWhisper": false,
     "text": [
       {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
         "canWrite": false,
         "channel": {
           "id": "st-announce",
@@ -859,6 +880,13 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
   "lobby:st": {
     "canOpenWhisper": false,
     "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
       {
         "canWrite": true,
         "channel": {
@@ -1336,6 +1364,13 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
     "canOpenWhisper": false,
     "text": [
       {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
         "canWrite": false,
         "channel": {
           "id": "st-announce",
@@ -1361,6 +1396,13 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
   "setup:player3": {
     "canOpenWhisper": false,
     "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
       {
         "canWrite": false,
         "channel": {
@@ -1402,6 +1444,13 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
     "canOpenWhisper": false,
     "text": [
       {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
         "canWrite": false,
         "channel": {
           "id": "st-announce",
@@ -1421,6 +1470,13 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
   "setup:st": {
     "canOpenWhisper": false,
     "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
       {
         "canWrite": true,
         "channel": {

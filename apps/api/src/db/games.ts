@@ -169,10 +169,16 @@ export class GameRepository implements GamePersistence {
   async loadChats(gameId: string, page: ChatPage): Promise<ChatRecord[]> {
     const params: unknown[] = [gameId, page.channel];
     let where = 'game_id = $1 AND channel = $2';
+    if (page.after !== null) {
+      params.push(page.after);
+      where += ` AND at >= $${params.length}`;
+    }
     if (page.before) {
       // 同一毫秒内用 id 兜住次序，避免翻页时重复或漏条。
+      const atParam = params.length + 1;
+      const idParam = params.length + 2;
       params.push(page.before.at, page.before.id);
-      where += ' AND (at < $3 OR (at = $3 AND id < $4))';
+      where += ` AND (at < $${atParam} OR (at = $${atParam} AND id < $${idParam}))`;
     }
     params.push(page.limit + 1);
     const result = await this.pool.query<ChatRow>(

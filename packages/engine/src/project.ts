@@ -308,6 +308,7 @@ export function project(truth: GameTruth, viewer: Viewer, ctx: ProjectContext): 
     voting,
     whispers: visibleWhispers(truth, viewer),
     channels: renderChannels(truth, viewer, plan),
+    chatClearedAt: truth.publicChatClearedAt,
     timer: truth.timer ? { ...truth.timer } : null,
     script: scriptInfo(ctx.script, seated),
     notices: noticesFor(truth, viewer, me.alive),

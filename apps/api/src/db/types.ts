@@ -52,6 +52,8 @@ export interface ChatPage {
   channel: string;
   before: { at: number; id: string } | null;
   limit: number;
+  /** 公共频道清空标记：只返回不早于它的消息（行保留，复盘导出仍可看到等待厅记录）。 */
+  after: number | null;
 }
 
 export interface GamePersistence {

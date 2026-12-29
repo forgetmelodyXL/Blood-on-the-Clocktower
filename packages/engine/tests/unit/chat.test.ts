@@ -126,6 +126,76 @@ describe('聊天频道与可见性', () => {
   });
 });
 
+describe('等待厅公聊与发牌清空', () => {
+  /** 与服务端 SQL / 客户端渲染同源的可见性判定：早于清空标记的 public 消息不可见。 */
+  function visiblePublic(state: GameTruth) {
+    const clearedAt = state.publicChatClearedAt;
+    return state.chats
+      .filter((message) => message.channel === 'public')
+      .filter((message) => clearedAt === null || message.at >= clearedAt);
+  }
+
+  it('玩家 / 说书人 / 旁观者在等待厅都能在公共频道发言', () => {
+    const lobby = lobbyWithPlayers();
+    for (const [actor, text] of [
+      ['p1', '玩家发言'],
+      ['st', '说书人发言'],
+      ['outsider', '旁观发言'],
+    ] as const) {
+      const sent = chatEvents(lobby, actor, 'public', text);
+      expect(sent.events.find((item) => item.type === 'ChatMessageSent')?.visibility).toBe(
+        'public',
+      );
+      expect(sent.state.chats.at(-1)).toMatchObject({ text, channel: 'public' });
+    }
+    expect(
+      viewOf(lobby, { kind: 'player', seat: 1 }).channels.find((item) => item.id === 'public')
+        ?.canWrite,
+    ).toBe(true);
+    expect(
+      viewOf(lobby, { kind: 'st' }).channels.find((item) => item.id === 'public')?.canWrite,
+    ).toBe(true);
+    expect(
+      viewOf(lobby, { kind: 'spectator' }).channels.find((item) => item.id === 'public')?.canWrite,
+    ).toBe(true);
+  });
+
+  it('发牌清空公聊：等待厅消息不再显示，入局后的新消息仍可见', () => {
+    let state = must(
+      lobbyWithPlayers(),
+      'p1',
+      'chat.send',
+      { channel: 'public', text: '大厅闲聊' },
+      { now: 2_000 },
+    );
+    const dealt = act(state, 'st', 'game.deal', {}, { now: 5_000 });
+    expect(dealt.ok).toBe(true);
+    if (!dealt.ok) return;
+    state = dealt.state;
+
+    expect(state.publicChatClearedAt).toBe(5_000);
+    expect(dealt.events.find((event) => event.type === 'PublicChatCleared')).toMatchObject({
+      payload: { clearedAt: 5_000 },
+      visibility: 'public',
+    });
+    expect(viewOf(state, { kind: 'player', seat: 1 }).chatClearedAt).toBe(5_000);
+    expect(visiblePublic(state)).toHaveLength(0);
+    // 只打标记不删行：复盘/审计仍能看到等待厅记录。
+    expect(state.chats.map((message) => message.text)).toContain('大厅闲聊');
+
+    state = must(state, 'st', 'chat.send', { channel: 'public', text: '入夜旁白' }, { now: 6_000 });
+    expect(visiblePublic(state).map((message) => message.text)).toEqual(['入夜旁白']);
+  });
+
+  it('对局中旁观者仍只读公共频道', () => {
+    const day = toDay();
+    expect(act(day, 'outsider', 'chat.send', { channel: 'public', text: '插话' })).toMatchObject({
+      ok: false,
+      error: { code: 'CHANNEL_CLOSED' },
+    });
+  });
+});
+
 describe('耳语系统消息与投影', () => {
   it('public 模式开始/结束耳语各写一条系统消息', () => {
     let state = must(toDay(), 'p1', 'whisper.invite', { seat: 2 });

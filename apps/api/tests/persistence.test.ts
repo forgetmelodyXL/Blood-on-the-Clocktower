@@ -116,6 +116,38 @@ describe('Postgres 持久化与恢复', () => {
     if (after.ok) expect(after.seq).toBe((expected?.seq ?? 0) + 1);
   });
 
+  it('发牌清空公聊：重启重放后历史接口仍不返回等待厅消息', async () => {
+    const store = makeStore(db.pool);
+    await store.init();
+    const gameId = await createGame(store);
+    await seatPlayers(store, gameId, 2);
+
+    const lobbyChat = await store.execute(gameId, player(1), {
+      id: 'lobby-chat',
+      type: 'chat.send',
+      payload: { channel: 'public', text: '大厅闲聊' },
+    });
+    expect(lobbyChat.ok).toBe(true);
+    // 清空标记是毫秒时间戳：让等待厅消息明确落在标记之前。
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    const dealt = await store.execute(gameId, ST, { id: 'deal', type: 'game.deal', payload: {} });
+    expect(dealt.ok).toBe(true);
+
+    // 新实例 = 进程重启：清空标记只能从 events 重放恢复。
+    const restarted = makeStore(db.pool);
+    await restarted.init();
+    const history = await restarted.chatHistory(gameId, player(1), 'public', null, 30);
+    expect(history.ok).toBe(true);
+    if (history.ok) expect(history.messages).toEqual([]);
+
+    const review = await restarted.review(gameId, ST, false);
+    expect(review.ok).toBe(true);
+    if (review.ok) {
+      expect(review.review.chat.map((message) => message.text)).toContain('大厅闲聊');
+    }
+  });
+
   it('重复命令只落一次事件，重启后仍能按 command id 去重', async () => {
     const store = makeStore(db.pool);
     await store.init();

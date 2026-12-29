@@ -63,6 +63,7 @@ function emptyTruth(meta: ReplayMeta): GameTruth {
     whisperCooldowns: [],
     whisperInviteLog: [],
     chats: [],
+    publicChatClearedAt: null,
   };
 }
 
@@ -198,6 +199,9 @@ function applyEvent(state: GameTruth, event: GameEvent): void {
       });
       return;
     }
+    case 'PublicChatCleared':
+      state.publicChatClearedAt = event.payload.clearedAt;
+      return;
     case 'WhisperInvited':
       state.whisperInvites.push({
         id: event.payload.inviteId,

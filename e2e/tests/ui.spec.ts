@@ -70,6 +70,11 @@ test('P0 界面：双视角 / 座位角标 / 夜序 / 实时计票 / 频道 / �
   const p2 = await joinRoom(browser, roomCode, '玩家乙', 2);
   await expect(st.page.getByTestId('seat-1')).toContainText('玩家甲');
 
+  // 等待厅公聊：已就座玩家发言，说书人同一频道可见。
+  await p1.page.getByTestId('chat-input').fill('等待厅报到');
+  await p1.page.getByTestId('chat-send').click();
+  await expect(st.page.getByTestId('chat-messages')).toContainText('等待厅报到');
+
   // 离线角标：关掉玩家丙…这里关掉 p2，再在同一会话里重新进来。
   await p2.page.close();
   await expect(p1.page.locator('[data-testid="seat-2"] .flag-offline')).toBeVisible();
@@ -99,6 +104,8 @@ test('P0 界面：双视角 / 座位角标 / 夜序 / 实时计票 / 频道 / �
   expect(await p1.page.content()).not.toContain('trueRole');
   await expect(p1.page.getByTestId('chat-input')).toBeDisabled();
   await expect(p1.page.getByTestId('night-card')).toBeVisible();
+  // 发牌清空公聊：等待厅的聊天不再渲染（服务端历史同源截断）。
+  await expect(p1.page.getByTestId('chat-empty')).toBeVisible();
 
   await advanceUntil(st.page, '白天');
   await expect(p1.page.getByTestId('chat-input')).toBeEnabled();

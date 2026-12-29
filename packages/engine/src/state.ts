@@ -54,6 +54,7 @@ export function createGame(input: CreateGameInput, ctx: ActorContext): EngineSuc
     whisperCooldowns: [],
     whisperInviteLog: [],
     chats: [],
+    publicChatClearedAt: null,
   };
 
   const events: GameEvent[] = [];

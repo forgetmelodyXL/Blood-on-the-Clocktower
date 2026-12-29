@@ -163,6 +163,25 @@ describe('视图契约基线（§2.5.1）', () => {
     expect(views.spectator.channels.map((item) => item.id)).toContain('spectator');
   });
 
+  it('chatClearedAt：等待厅为 null，发牌后下发清空时间点（三类收件人一致）', () => {
+    const lobby = lobbyWithPlayers();
+    for (const viewer of [
+      { kind: 'st' as const },
+      { kind: 'player' as const, seat: 1 },
+      { kind: 'spectator' as const },
+    ]) {
+      expect(viewOf(lobby, viewer).chatClearedAt).toBeNull();
+    }
+    const dealt = dealtGame();
+    expect(dealt.publicChatClearedAt).not.toBeNull();
+    const views = [
+      viewOf(dealt, { kind: 'st' }),
+      viewOf(dealt, { kind: 'player', seat: 1 }),
+      viewOf(dealt, { kind: 'spectator' }),
+    ];
+    for (const view of views) expect(view.chatClearedAt).toBe(dealt.publicChatClearedAt);
+  });
+
   it('夜间公共频道锁定带 lockedReason=night', () => {
     const state = dealtGame();
     const view = viewOf(state, { kind: 'player', seat: 1 });

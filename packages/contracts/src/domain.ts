@@ -232,6 +232,8 @@ export const GameTruthSchema = z.object({
     z.object({ seat: z.number().int().positive(), at: z.number().int().nonnegative() }),
   ),
   chats: z.array(ChatMessageSchema),
+  /** 公共频道清空时间点（发牌时写入）；更早的 public 消息不再展示，但保留在历史里。 */
+  publicChatClearedAt: z.number().int().nonnegative().nullable(),
 });
 export type GameTruth = z.infer<typeof GameTruthSchema>;
 

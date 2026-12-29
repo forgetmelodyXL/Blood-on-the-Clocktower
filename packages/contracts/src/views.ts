@@ -159,6 +159,8 @@ const ViewBase = {
   voting: VotingViewSchema.nullable(),
   whispers: z.array(WhisperViewSchema),
   channels: z.array(ChannelViewSchema),
+  /** 公共频道清空时间点：客户端据此隐藏等待厅遗留消息，服务端历史查询用同一个值。 */
+  chatClearedAt: z.number().int().nonnegative().nullable(),
   timer: GameTimerSchema.nullable(),
   script: ScriptInfoSchema,
   notices: z.array(z.string().min(1)),

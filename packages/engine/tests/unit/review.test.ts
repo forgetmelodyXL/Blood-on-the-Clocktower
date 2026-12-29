@@ -86,4 +86,15 @@ describe('复盘导出（脱敏）', () => {
     const vote = review.entries.find((entry) => entry.type === 'VoteCast');
     expect(vote?.actorSeat).toBe(1);
   });
+
+  it('等待厅公聊仍完整保留在复盘里（清空只影响投影与历史分页）', () => {
+    const lobby = runJournal(lobbyWithPlayers(), [
+      ['p1', 'chat.send', { channel: 'public', text: '大厅闲聊' }],
+    ]);
+    const dealt = runJournal(lobby.state, [['st', 'game.deal']]);
+    expect(dealt.state.publicChatClearedAt).not.toBeNull();
+
+    const review = buildReview(dealt.state, testScript, dealt.events, { reveal: false });
+    expect(review.chat.map((item) => item.text)).toContain('大厅闲聊');
+  });
 });

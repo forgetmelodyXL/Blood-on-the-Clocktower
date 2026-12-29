@@ -139,15 +139,35 @@ describe('planChannels', () => {
     ).toBe(false);
   });
 
-  it('大厅阶段没有公共频道，旁观者始终没有耳语能力', () => {
+  it('等待厅公共频道对玩家 / 说书人 / 旁观者都可读可写', () => {
     const state = channelFixture();
     state.phase = 'lobby';
-    expect(
-      planChannels(state, 1, 'player').text.some(
+    const publicOf = (seat: number, kind: 'player' | 'st' | 'spectator') =>
+      planChannels(state, seat, kind).text.find(
         (item) => item.channel.kind === 'group' && item.channel.id === 'public',
-      ),
-    ).toBe(false);
+      );
+    for (const [seat, kind] of [
+      [1, 'player'],
+      [0, 'st'],
+      [0, 'spectator'],
+    ] as const) {
+      expect(publicOf(seat, kind)?.canWrite).toBe(true);
+    }
+    // 旁观者始终没有耳语能力。
     state.phase = 'day';
     expect(planChannels(state, 0, 'spectator').canOpenWhisper).toBe(false);
+  });
+
+  it('对局中旁观者对公共频道只读（按阶段判定，不是全局开关）', () => {
+    const state = channelFixture();
+    const publicOf = (phase: GameTruth['phase']) => {
+      state.phase = phase;
+      return planChannels(state, 0, 'spectator').text.find(
+        (item) => item.channel.kind === 'group' && item.channel.id === 'public',
+      );
+    };
+    expect(publicOf('lobby')?.canWrite).toBe(true);
+    expect(publicOf('day')?.canWrite).toBe(false);
+    expect(publicOf('night')?.canWrite).toBe(false);
   });
 });

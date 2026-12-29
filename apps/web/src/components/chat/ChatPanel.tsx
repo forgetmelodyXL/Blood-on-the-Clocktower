@@ -25,6 +25,8 @@ type Failed = ChatMessage & { failed: true };
  */
 export function ChatPanel({ gameId, view, liveMessages, offline, onSend }: Props) {
   const channels = view.channels;
+  /** 公共频道清空时间点（发牌时写入）：早于它的消息不再渲染，与服务端历史截断同源。 */
+  const clearedAt = view.chatClearedAt;
   const [activeId, setActiveId] = useState('');
   const [history, setHistory] = useState<ChatMessage[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -72,7 +74,7 @@ export function ChatPanel({ gameId, view, liveMessages, offline, onSend }: Props
     setHasMore(false);
     setUnread((current) => ({ ...current, [activeChannelId]: 0 }));
     if (activeChannelId) void load(activeChannelId);
-  }, [activeChannelId, load]);
+  }, [activeChannelId, clearedAt, load]);
 
   useEffect(() => {
     for (const message of liveMessages) {
@@ -92,8 +94,12 @@ export function ChatPanel({ gameId, view, liveMessages, offline, onSend }: Props
     for (const message of liveMessages) {
       if (message.channel === activeChannelId) seen.set(message.id, message);
     }
-    return [...seen.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
-  }, [history, liveMessages, activeChannelId]);
+    return [...seen.values()]
+      .filter(
+        (message) => message.channel !== 'public' || clearedAt === null || message.at >= clearedAt,
+      )
+      .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+  }, [history, liveMessages, activeChannelId, clearedAt]);
 
   const failures = failed.filter((message) => message.channel === activeChannelId);
   useEffect(() => {
