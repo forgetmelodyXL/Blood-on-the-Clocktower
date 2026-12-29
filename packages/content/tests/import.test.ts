@@ -5,7 +5,12 @@ import { tbScript, importOfficialScript, sanitizeRichText, sourceFingerprint } f
 import type { ScriptImportOptions } from '../src';
 
 const fixtureRaw = readFileSync(new URL('./fixtures/dark-tide.json', import.meta.url));
-const fixture = JSON.parse(fixtureRaw.toString('utf8')) as Array<Record<string, unknown>>;
+/**
+ * 换行符随 `.gitattributes`（`*.json text eol=lf`）与 core.autocrlf 变化，
+ * 所以基线统一在 LF 规范化后比对，避免"检出版本"决定测试结果。
+ */
+const fixtureLf = fixtureRaw.toString('utf8').replace(/\r\n?/g, '\n');
+const fixture = JSON.parse(fixtureLf) as Array<Record<string, unknown>>;
 
 const HOSTS = [
   'oss.gstonegames.com',
@@ -57,10 +62,10 @@ function errorsOf(result: ReturnType<typeof run>) {
 }
 
 describe('官方脚本映射（§2.9.1）', () => {
-  it('fixture 与官方原件字节一致（防止被格式化/改写）', () => {
-    expect(fixtureRaw.length).toBe(17852);
-    expect(createHash('sha256').update(fixtureRaw).digest('hex')).toBe(
-      'fb94807bb56558dbb8b6073f02466c28a27cab21d64ebade06a38810f9f9f491',
+  it('fixture 与官方原件一致（LF 规范化后比对，防止被格式化/改写）', () => {
+    expect(Buffer.byteLength(fixtureLf)).toBe(17_437);
+    expect(createHash('sha256').update(fixtureLf).digest('hex')).toBe(
+      'bb205c33ad3c24902746d1783e16e1943f3a976e4c203c681a67f05f0fc2d787',
     );
   });
 
