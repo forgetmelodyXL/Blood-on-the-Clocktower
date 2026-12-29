@@ -1,155 +1,167 @@
 @echo off
-chcp 65001 >nul
 setlocal EnableExtensions
-title BOTC 本地测试包 - 启动
-
-rem ===========================================================================
-rem  Blood on the Clocktower / Windows 本地测试包（v1）
-rem  只做环境检查与启动编排，不改动任何业务代码。
-rem  流程：Node >= 20 -> corepack 启用 package.json 里的 pnpm -> 首次 pnpm install
-rem        -> 端口检查 -> pnpm dev（由 dev-db.mjs 下载便携 PostgreSQL 16 到 .dev\）
-rem  停止：同目录 stop.bat
-rem ===========================================================================
-
 pushd "%~dp0..\.." >nul 2>nul
-if errorlevel 1 (
-  echo [错误] 无法进入仓库根目录：%~dp0..\..
-  goto :fatal
-)
+if errorlevel 1 goto :err_root
 set "ROOT=%CD%"
 
+rem ===========================================================================
+rem  BOTC Windows local test package - start
+rem  ASCII only: no non-ASCII text, no code page switching, no special symbols.
+rem  Flow: node check - pnpm via corepack - first run install - port check - dev
+rem  Stop with stop.bat in the same folder.
+rem ===========================================================================
+
+title BOTC local test package - start
 echo ============================================================
-echo  Blood on the Clocktower - Windows 本地测试包
-echo  仓库目录：%ROOT%
+echo  BOTC - Windows local test package
+echo  Root: %ROOT%
 echo ============================================================
 echo.
 
-rem ---------- 1. Node.js >= 20 ----------
+rem ---- 1. Node.js 20 or newer ----
 where node >nul 2>nul
 if errorlevel 1 goto :err_no_node
 set "NODE_MAJOR="
 for /f "delims=v." %%v in ('node -v') do set "NODE_MAJOR=%%v"
-if not defined NODE_MAJOR goto :err_no_node
-if %NODE_MAJOR% LSS 20 goto :err_old_node
-for /f "delims=" %%v in ('node -v') do echo [检查] Node.js %%v 满足要求（需要 20 及以上）
+if not defined NODE_MAJOR goto :err_node_parse
+set "NODE_NUM="
+set /a NODE_NUM=NODE_MAJOR 2>nul
+if not defined NODE_NUM goto :err_node_parse
+if %NODE_NUM% LSS 20 goto :err_old_node
+echo [OK] Node.js 20 or newer detected.
+echo.
 
-rem ---------- 2. pnpm：版本取自 package.json 的 packageManager ----------
-set "PM="
-for /f "tokens=2 delims=:" %%v in ('findstr /c:packageManager package.json') do set "PM=%%v"
-if not defined PM goto :err_no_pm
-set "PM=%PM: =%"
-set "PM=%PM:"=%"
-set "PM=%PM:,=%"
-set "PM_VERSION="
-for /f "tokens=2 delims=@" %%v in ("%PM%") do set "PM_VERSION=%%v"
-if not defined PM_VERSION goto :err_no_pm
-echo [检查] package.json 锁定 %PM%
+rem ---- 2. pnpm through corepack ----
+set "PINNED="
+for /f "tokens=2 delims=:" %%v in ('findstr /c:packageManager "%ROOT%\package.json"') do set "PINNED=%%v"
+if defined PINNED set "PINNED=%PINNED: =%"
+if defined PINNED set "PINNED=%PINNED:"=%"
+if defined PINNED set "PINNED=%PINNED:,=%"
+if defined PINNED echo [INFO] package.json pins %PINNED%
 
-set "PNPM_NOW="
-where pnpm >nul 2>nul
-if errorlevel 1 goto :pnpm_enable
-for /f "delims=" %%v in ('pnpm -v 2^>nul') do set "PNPM_NOW=%%v"
-if "%PNPM_NOW%"=="%PM_VERSION%" goto :pnpm_ready
-
-:pnpm_enable
-echo [准备] 用 corepack 启用 %PM%（首次需联网下载 pnpm）…
 where corepack >nul 2>nul
 if errorlevel 1 goto :err_no_corepack
+echo [INFO] Activating pnpm through corepack. The first run needs network.
 call corepack enable >nul 2>nul
-call corepack prepare %PM% --activate
-if errorlevel 1 goto :err_corepack
+
 set "PNPM_NOW="
-for /f "delims=" %%v in ('pnpm -v 2^>nul') do set "PNPM_NOW=%%v"
-if "%PNPM_NOW%"=="%PM_VERSION%" goto :pnpm_ready
-echo [错误] pnpm 版本与 package.json 不一致：需要 %PM_VERSION%，当前 %PNPM_NOW%。
-echo        处理：删除 PATH 里其他 pnpm（例如 npm install -g pnpm 装的），
-echo              或把 corepack 的 shim 目录放到 PATH 最前面，然后重试。
-goto :fatal
+set "VER_FILE=%TEMP%\botc-pnpm-version.txt"
+if not defined TEMP goto :warn_pnpm_unknown
+call corepack pnpm --version > "%VER_FILE%" 2>nul
+if exist "%VER_FILE%" set /p PNPM_NOW=<"%VER_FILE%"
+if exist "%VER_FILE%" del "%VER_FILE%" >nul 2>nul
+if not defined PNPM_NOW goto :warn_pnpm_unknown
+echo [INFO] pnpm reports version %PNPM_NOW%
+if not defined PINNED goto :pnpm_done
+call :compare_version
+goto :pnpm_done
 
-:pnpm_ready
-echo [检查] pnpm %PM_VERSION% 已就绪
+:warn_pnpm_unknown
+echo [WARN] Could not read the pnpm version. Continuing anyway.
+echo [WARN] If install fails, run corepack enable once and try again.
 
-rem ---------- 3. 端口检查：占用时给可读提示，而不是 EADDRINUSE 堆栈 ----------
-call :check_port 3000 "api"
+:pnpm_done
+set "PNPM=pnpm"
+where pnpm >nul 2>nul
+if not errorlevel 1 goto :pnpm_bin_ready
+set "PNPM=corepack pnpm"
+echo [WARN] pnpm is not on PATH, falling back to corepack pnpm.
+echo [WARN] If pnpm dev cannot find pnpm, run corepack enable in an admin prompt.
+
+:pnpm_bin_ready
+echo.
+
+rem ---- 3. Port check ----
+call :check_port 3000 api
 if errorlevel 1 goto :fatal
-call :check_port 5173 "web / Vite"
+call :check_port 5173 web
 if errorlevel 1 goto :fatal
-call :check_port 55432 "便携 PostgreSQL"
+call :check_port 55432 postgres
 if errorlevel 1 goto :fatal
 
-rem ---------- 4. 依赖：只在首次运行安装 ----------
-if not exist "node_modules\.modules.yaml" goto :install
-echo [检查] node_modules 已存在，跳过 pnpm install
+rem ---- 4. Dependencies, install on first run only ----
+if exist "%ROOT%\node_modules\.modules.yaml" goto :skip_install
+echo [INFO] First run: pnpm install. About 300MB, network required.
+call %PNPM% install
+if errorlevel 1 goto :err_install
 goto :start_dev
 
-:install
-echo [准备] 首次运行：安装依赖（约 300MB，需联网，可能较久）…
-call pnpm install
-if errorlevel 1 goto :err_install
+:skip_install
+echo [INFO] node_modules found. Skipping pnpm install.
 
 :start_dev
 if not defined ENABLE_TEST_BOTS set "ENABLE_TEST_BOTS=true"
 if not defined BOT_LATENCY set "BOT_LATENCY=300"
-echo [检查] 测试机器人：ENABLE_TEST_BOTS=%ENABLE_TEST_BOTS%  BOT_LATENCY=%BOT_LATENCY%
+echo [INFO] Test bots: ENABLE_TEST_BOTS=%ENABLE_TEST_BOTS% BOT_LATENCY=%BOT_LATENCY%
 echo.
-echo [启动] pnpm dev：首次会下载便携 PostgreSQL 16（约 300MB），
-echo        随后启动 api :3000 与 web :5173。
-echo        浏览器打开 http://localhost:5173
-echo        停止：scripts\windows\stop.bat
+echo [INFO] Starting pnpm dev. The first run downloads portable PostgreSQL 16.
+echo [INFO] Wait for the api and web lines, then open http://localhost:5173
+echo [INFO] Stop with scripts\windows\stop.bat
 echo.
-call pnpm dev
+call %PNPM% dev
 set "DEV_CODE=%ERRORLEVEL%"
 echo.
-echo [退出] pnpm dev 已结束（exit=%DEV_CODE%）。
-echo        若 PostgreSQL 仍在运行，执行 scripts\windows\stop.bat 清理。
+echo [EXIT] pnpm dev finished with exit code %DEV_CODE%.
+echo        If PostgreSQL is still running, run scripts\windows\stop.bat
 pause
 popd >nul 2>nul
 endlocal & exit /b %DEV_CODE%
 
 rem ===========================================================================
-rem  子过程与错误分支
+rem  Subroutines and error branches
 rem ===========================================================================
+:compare_version
+set "PINNED_VER=%PINNED:*@=%"
+if "%PINNED_VER%"=="%PNPM_NOW%" goto :same_version
+echo [WARN] pnpm version differs: pinned %PINNED_VER%, running %PNPM_NOW%.
+echo [WARN] corepack still resolves the pinned version on its own. Continuing.
+goto :eof
+
+:same_version
+echo [OK] pnpm version matches package.json.
+goto :eof
+
 :check_port
 set "PORT_PID="
 for /f "tokens=5" %%p in ('netstat -ano ^| findstr /c:":%~1 " ^| findstr /i "LISTENING"') do set "PORT_PID=%%p"
 if not defined PORT_PID exit /b 0
-echo [错误] 端口 %~1（%~2）已被 PID=%PORT_PID% 占用。
-echo        查看：netstat -ano ^| findstr :%~1
-echo        结束：taskkill /PID %PORT_PID% /F
-echo        若是上次的测试包没退干净，先运行 scripts\windows\stop.bat 再重试。
+echo [ERROR] Port %~1 [%~2] is already in use by PID %PORT_PID%.
+echo         Inspect: netstat -ano ^| findstr :%~1
+echo         Free it: taskkill /PID %PORT_PID% /F
+echo         If this is a leftover run, execute scripts\windows\stop.bat first.
 exit /b 1
 
+:err_root
+echo [ERROR] Cannot enter the package root: %~dp0..\..
+echo         Unzip the package again and keep the folder structure intact.
+goto :fatal
+
 :err_no_node
-echo [错误] 未找到 Node.js。本测试包需要 Node.js 20 或更高版本。
-echo        下载地址：https://nodejs.org/zh-cn/download
-echo        安装 LTS 版后重新打开命令行，再双击 start.bat。
+echo [ERROR] Node.js not found. Node.js 20 or newer is required.
+echo         Download: https://nodejs.org/en/download
+goto :fatal
+
+:err_node_parse
+echo [ERROR] Cannot parse the Node.js version. Run node -v and check the output.
+echo         Download: https://nodejs.org/en/download
 goto :fatal
 
 :err_old_node
-echo [错误] Node.js 版本过低（当前 %NODE_MAJOR%.x），需要 20 或更高版本。
-echo        下载地址：https://nodejs.org/zh-cn/download
-goto :fatal
-
-:err_no_pm
-echo [错误] 无法从 package.json 读取 packageManager。
-echo        请确认 start.bat 位于仓库的 scripts\windows\ 目录下。
+echo [ERROR] Node.js is too old. Node.js 20 or newer is required.
+echo         Current major version: %NODE_MAJOR%
+echo         Download: https://nodejs.org/en/download
 goto :fatal
 
 :err_no_corepack
-echo [错误] 未找到 corepack（Node.js 20+ 自带）。
-echo        处理：重新安装 Node.js LTS，或执行 npm install -g corepack
-goto :fatal
-
-:err_corepack
-echo [错误] corepack 启用 %PM% 失败。
-echo        常见原因：Node 装在 C:\Program Files 下，当前用户无权写入 corepack 目录。
-echo        处理：以管理员身份打开终端执行一次 corepack enable，再重试。
+echo [ERROR] corepack not found. It ships with Node.js 20 or newer.
+echo         Reinstall Node.js LTS, or run: npm install -g corepack
 goto :fatal
 
 :err_install
-echo [错误] pnpm install 失败。
-echo        常见原因：网络/代理不可用、杀软锁文件、仓库路径含中文或过长、缺少 VC++ 运行库。
-echo        详见 docs\本地测试-Windows.md 的「常见问题」。
+echo [ERROR] pnpm install failed.
+echo         Common causes: network or proxy down, antivirus locking files,
+echo         non-ASCII or very long path, missing Visual C++ runtime.
+echo         See the local test guide in the docs folder.
 goto :fatal
 
 :fatal

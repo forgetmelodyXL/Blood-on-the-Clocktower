@@ -19,6 +19,8 @@
 
 包内**不含** `node_modules`、`.dev`、`dist`、`coverage`、`.git`、pnpm 缓存：这些都在首次运行时由脚本本机生成。
 
+`start.bat` / `stop.bat` 自 v2 起**全文纯 ASCII（英文提示）**：脚本不再依赖控制台代码页，也不会出现中文被 cmd 当成命令执行的问题；提示前缀固定为 `[OK]` `[INFO]` `[WARN]` `[ERROR]` `[SKIP]`，对照第 7 节排查即可。
+
 ---
 
 ## 2. 前置条件
@@ -54,7 +56,7 @@
 
 启动成功的标志：
 
-- 窗口里先出现 `[检查] pnpm 10.12.4 已就绪`、`[启动] pnpm dev ...`；
+- 窗口里先出现 `[INFO] pnpm reports version 10.12.4`、`[INFO] Starting pnpm dev ...`（脚本提示为英文 ASCII）；
 - `[dev-db] 就绪：postgresql://postgres:dev@localhost:55432/botc`；
 - `api` 与 `web` 两行日志交替输出，浏览器能打开首页并建房。
 
@@ -123,19 +125,19 @@ BOT_LATENCY=300
 
 ## 7. 常见问题
 
-| 症状                                                                | 原因                                             | 处理                                                                                                                          |
-| ------------------------------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `postgres.exe` 启动失败 / 进程刚起来就被杀 / 报权限错误             | 杀软、EDR、公司管控软件拦截陌生二进制监听端口    | 把 `<仓库>\.dev\pg\bin` 加入杀软信任目录/排除项，再运行 `start.bat`；仍不行时把 `.dev\pg` 整个删掉重下                        |
-| 提示找不到 `VCRUNTIME140.dll`、`MSVCP140.dll`，或 0xc000007b        | 系统缺 VC++ 运行库（PG 官方二进制依赖）          | 安装 **Microsoft Visual C++ 2015-2022 Redistributable (x64)**：<https://aka.ms/vs/17/release/vc_redist.x64.exe>，装完重启终端 |
-| `initdb` 报路径无效 / 实例起不来 / `pnpm install` 报 `ENAMETOOLONG` | 仓库路径含中文、空格，或路径过长                 | 解压到 `C:\dev\botc` 这类纯 ASCII 短路径；`git config --global core.longpaths true`；不要放在 OneDrive/坚果云同步目录         |
-| 端口 3000 / 5173 被占用                                             | 上次的进程没退干净，或本机别的服务占着           | 先运行 `stop.bat`；或用脚本提示的命令：`netstat -ano \| findstr :3000` → `taskkill /PID <PID> /F`                             |
-| 端口 55432 被占用                                                   | 上次 PG 没正常退出，或本机已有 PostgreSQL 实例   | `stop.bat`；`Get-NetTCPConnection -LocalPort 55432 -State Listen` 找占用者；确认无用后结束进程                                |
-| 中文提示显示成乱码                                                  | 控制台代码页不是 UTF-8                           | 脚本已 `chcp 65001`；若仍乱码，用 Windows Terminal 或 PowerShell 7 运行；日志本身不影响功能                                   |
-| `corepack enable` 报 EPERM / 拒绝访问                               | Node 装在 `C:\Program Files`，当前用户无写权限   | 以管理员身份打开一次终端执行 `corepack enable`，之后普通权限即可运行                                                          |
-| `pnpm 版本与 package.json 不一致`                                   | PATH 里还有别的 pnpm（如 `npm i -g pnpm` 装的）  | 卸载它，或把 corepack 的 shim 目录放到 PATH 最前面；不要绕过 `packageManager` 锁版本                                          |
-| 首次下载卡住 / 下载失败                                             | 代理、公司防火墙拦 `get.enterprisedb.com`        | 设置 `HTTP_PROXY` / `HTTPS_PROXY` 后重试；删除 `.dev\pg` 重下；不要把来源不明的 PG 二进制塞进 `.dev\pg`（有 sha256 校验）     |
-| 页面能开但接口 500 / 数据库连不上                                   | PG 没起来，或 `.env.development` 被改坏          | `pnpm dev:db status` 看状态；`pnpm dev:db reset` 重建本地库（会清空测试数据）                                                 |
-| 浏览器跳到 5174                                                     | 5173 被占，Vite 自动换端口（手工 `pnpm dev` 时） | 用 `stop.bat` 清掉旧进程；坚持换端口时同步改 `.env.development` 的 `WEB_ORIGIN`                                               |
+| 症状                                                                | 原因                                             | 处理                                                                                                                                             |
+| ------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `postgres.exe` 启动失败 / 进程刚起来就被杀 / 报权限错误             | 杀软、EDR、公司管控软件拦截陌生二进制监听端口    | 把 `<仓库>\.dev\pg` 加入杀软信任目录/排除项，再运行 `start.bat`；仍不行时把 `.dev\pg` 整个删掉重下                                               |
+| 提示找不到 `VCRUNTIME140.dll`、`MSVCP140.dll`，或 0xc000007b        | 系统缺 VC++ 运行库（PG 官方二进制依赖）          | 安装 **Microsoft Visual C++ 2015-2022 Redistributable (x64)**：<https://aka.ms/vs/17/release/vc_redist.x64.exe>，装完重启终端                    |
+| `initdb` 报路径无效 / 实例起不来 / `pnpm install` 报 `ENAMETOOLONG` | 仓库路径含中文、空格，或路径过长                 | 解压到 `C:\dev\botc` 这类纯 ASCII 短路径；`git config --global core.longpaths true`；不要放在 OneDrive/坚果云同步目录                            |
+| 端口 3000 / 5173 被占用                                             | 上次的进程没退干净，或本机别的服务占着           | 先运行 `stop.bat`；或用脚本提示的命令：`netstat -ano \| findstr :3000` → `taskkill /PID <PID> /F`                                                |
+| 端口 55432 被占用                                                   | 上次 PG 没正常退出，或本机已有 PostgreSQL 实例   | `stop.bat`；`Get-NetTCPConnection -LocalPort 55432 -State Listen` 找占用者；确认无用后结束进程                                                   |
+| 脚本提示乱码 / 中文被当成命令执行                                   | 旧版 .bat 含中文，控制台代码页不匹配             | v2 起 `start.bat`/`stop.bat` 全文 ASCII、英文提示，不再触发；`pnpm`/`dev-db` 的中文日志若乱码，用 Windows Terminal 或先 `chcp 65001`，不影响功能 |
+| `corepack enable` 报 EPERM / 拒绝访问                               | Node 装在 `C:\Program Files`，当前用户无写权限   | 以管理员身份打开一次终端执行 `corepack enable`，之后普通权限即可运行                                                                             |
+| 出现 `[WARN] pnpm version differs`                                  | 机器上有别的 pnpm，或 corepack 尚未生效          | 只是警告，脚本会继续；仍失败时执行 `corepack prepare pnpm@10.12.4 --activate`，并删掉 `npm i -g pnpm` 装的版本                                   |
+| 首次下载卡住 / 下载失败                                             | 代理、公司防火墙拦 `get.enterprisedb.com`        | 设置 `HTTP_PROXY` / `HTTPS_PROXY` 后重试；删除 `.dev\pg` 重下；不要把来源不明的 PG 二进制塞进 `.dev\pg`（有 sha256 校验）                        |
+| 页面能开但接口 500 / 数据库连不上                                   | PG 没起来，或 `.env.development` 被改坏          | `pnpm dev:db status` 看状态；`pnpm dev:db reset` 重建本地库（会清空测试数据）                                                                    |
+| 浏览器跳到 5174                                                     | 5173 被占，Vite 自动换端口（手工 `pnpm dev` 时） | 用 `stop.bat` 清掉旧进程；坚持换端口时同步改 `.env.development` 的 `WEB_ORIGIN`                                                                  |
 
 更多细节（数据目录、验收清单、本地与生产的差异）见 [R1 Windows 本地环境](R1-Windows本地环境.md)。
 
