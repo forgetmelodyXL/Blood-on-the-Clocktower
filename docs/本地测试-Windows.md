@@ -1,7 +1,7 @@
 # Windows 本地测试包（v1）
 
 > 面向：拿到 `botc-local-win-v1.zip` 的同事。**不装 Docker、不装 PostgreSQL**，解压后双击一次就能把整站跑起来。
-> 基线：仓库 `main` 的 `3eb652f`。本包新增 `scripts/windows/start.bat`、`scripts/windows/stop.bat`、本文件与 `.env.development.example`；并修了两处只在本地开发链路里出现的问题：便携 PG 的解压路径兼容（官方 PG zip 解压后自带 `pgsql\` 一层）、`dev-db.mjs` 重写 `.env.development` 时冲掉 `ENABLE_TEST_BOTS` 导致「测试房间勾选框灰着 / 补不了机器人」。**玩法与规则逻辑未改动。**
+> 基线：仓库 `main`（3eb652f 起的本地化改动，已合并到 `4e8659a`，含等待厅公聊）。本包新增 `scripts/windows/start.bat`、`scripts/windows/stop.bat`、本文件与 `.env.development.example`；并修了两处只在本地开发链路里出现的问题：便携 PG 的解压路径兼容（官方 PG zip 解压后自带 `pgsql\` 一层）、`dev-db.mjs` 重写 `.env.development` 时冲掉 `ENABLE_TEST_BOTS` 导致「测试房间勾选框灰着 / 补不了机器人」。**玩法与规则逻辑未改动。**
 > 机制与 [R1 Windows 本地环境](R1-Windows本地环境.md) 相同（便携 PG + `pnpm dev`）；本文件只覆盖「测试包」视角：一键脚本、首次下载、常见问题、测试房间与机器人。
 > 部署到服务器见 [Linux 生产部署](R1-Linux生产部署.md)，跨平台约定见 [R1 环境与部署约定](R1-环境与部署约定.md)。
 
