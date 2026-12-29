@@ -179,25 +179,43 @@ async function downloadPortable() {
   const archive = path.join(PG_DIR, `postgres-${MANIFEST.version}.zip`);
   if (!(await exists(archive))) {
     log(`首次运行：下载 PostgreSQL ${MANIFEST.version} 便携版（约 300MB，只下一次）…`);
-    const response = await fetch(MANIFEST.url);
-    if (!response.ok || !response.body) fail(`下载失败：HTTP ${response.status}`);
-    await new Promise((resolve, reject) => {
-      const sink = createWriteStream(archive);
-      response.body.pipeTo(
-        new WritableStream({
-          write(chunk) {
-            sink.write(chunk);
-          },
-          close() {
-            sink.end(resolve);
-          },
-          abort(reason) {
-            sink.destroy();
-            reject(reason instanceof Error ? reason : new Error(String(reason)));
-          },
-        }),
+    const controller = new AbortController();
+    let lastChunkAt = Date.now();
+    const watchdog = setInterval(() => {
+      if (Date.now() - lastChunkAt > DOWNLOAD_IDLE_MS) {
+        controller.abort(new Error(`${Math.round(DOWNLOAD_IDLE_MS / 1000)} 秒没有收到数据`));
+      }
+    }, 5_000);
+    try {
+      const response = await fetch(MANIFEST.url, { signal: controller.signal });
+      if (!response.ok || !response.body) fail(`下载失败：HTTP ${response.status}`);
+      await new Promise((resolve, reject) => {
+        const sink = createWriteStream(archive);
+        response.body.pipeTo(
+          new WritableStream({
+            write(chunk) {
+              lastChunkAt = Date.now();
+              sink.write(chunk);
+            },
+            close() {
+              sink.end(resolve);
+            },
+            abort(reason) {
+              sink.destroy();
+              reject(reason instanceof Error ? reason : new Error(String(reason)));
+            },
+          }),
+          { signal: controller.signal },
+        );
+      });
+    } catch (error) {
+      await rm(archive, { force: true });
+      fail(
+        `下载中断：${error instanceof Error ? error.message : String(error)}（可重试；已删除残留压缩包）`,
       );
-    });
+    } finally {
+      clearInterval(watchdog);
+    }
   }
 
   const digest = sha256(await readFile(archive));
@@ -295,21 +313,31 @@ async function writeEnvFile() {
  * 用 `postgres --single` 直接跑一条 SQL，效果等价且少一个外部依赖。
  */
 async function ensureDatabase(binDir) {
-  const result = spawnSync(
-    path.join(binDir, exe('postgres')),
-    ['--single', '-D', DATA_DIR, 'postgres'],
-    {
-      input: `CREATE DATABASE ${DATABASE};\n`,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      encoding: 'utf8',
-      timeout: 60_000,
-      windowsHide: true,
-    },
-  );
-  if (result.error) fail(`postgres --single 执行失败：${result.error.message}`);
-  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
-  if (result.status !== 0 && !/already exists/i.test(output)) {
-    fail(`创建数据库失败：${output.trim()}`);
+  // stdin 用 SQL 文件句柄而不是控制台/长连接管道：文件读完即 EOF，
+  // postgres --single 不可能卡在等 stdin；也不用 stdio:'ignore'
+  // （ignore 在 Windows 上是 NUL，SQL 会直接丢失）。
+  const sqlFile = path.join(DEV_DIR, 'create-db.sql');
+  await writeFile(sqlFile, `CREATE DATABASE ${DATABASE};\n`, 'utf8');
+  const handle = await open(sqlFile, 'r');
+  try {
+    const result = spawnSync(
+      path.join(binDir, exe('postgres')),
+      ['--single', '-D', DATA_DIR, 'postgres'],
+      {
+        stdio: [handle.fd, 'pipe', 'pipe'],
+        encoding: 'utf8',
+        timeout: 60_000,
+        windowsHide: true,
+      },
+    );
+    if (result.error) fail(`postgres --single 执行失败：${result.error.message}`);
+    const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
+    if (result.status !== 0 && !/already exists/i.test(output)) {
+      fail(`创建数据库失败：${output.trim()}`);
+    }
+  } finally {
+    await handle.close();
+    await rm(sqlFile, { force: true });
   }
 }
 
@@ -368,6 +396,7 @@ async function start() {
     printLogTail();
     fail(`端口 ${PORT} 在 ${START_TIMEOUT_S} 秒内未就绪`);
   }
+  log('数据库已就绪');
   await writeEnvFile();
   log(`就绪：${DATABASE_URL}`);
 }

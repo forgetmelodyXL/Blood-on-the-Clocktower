@@ -19,7 +19,7 @@
 
 包内**不含** `node_modules`、`.dev`、`dist`、`coverage`、`.git`、pnpm 缓存：这些都在首次运行时由脚本本机生成。
 
-`start.bat` / `stop.bat` 自 v2 起**全文纯 ASCII（英文提示）**：脚本不再依赖控制台代码页，也不会出现中文被 cmd 当成命令执行的问题；提示前缀固定为 `[OK]` `[INFO]` `[WARN]` `[ERROR]` `[SKIP]`，对照第 7 节排查即可。
+`start.bat` / `stop.bat` 自 v2 起**全文纯 ASCII（英文提示）**：脚本不再依赖控制台代码页，也不会出现中文被 cmd 当成命令执行的问题；提示前缀固定为 `[OK]` `[INFO]` `[WARN]` `[ERROR]` `[SKIP]`，对照第 8 节排查即可。
 
 ---
 
@@ -57,11 +57,12 @@
 启动成功的标志：
 
 - 窗口里先出现 `[INFO] pnpm reports version 10.12.4`、`[INFO] Starting pnpm dev ...`（脚本提示为英文 ASCII）；
-- `[dev-db] 就绪：postgresql://postgres:dev@localhost:55432/botc`；
+- `[dev-db] 数据库已就绪`，随后 `[dev-db] 就绪：postgresql://postgres:dev@localhost:55432/botc`；
 - `api` 与 `web` 两行日志交替输出，浏览器能打开首页并建房。
 
 > 启动脚本会 `cd` 到仓库根目录，双击即可，不需要手动切目录。
 > 端口被占用时脚本会直接告诉你占用 PID 与 `taskkill` 命令，不会抛 `EADDRINUSE` 堆栈。
+> 数据库启动有 60 秒上限（`set DEV_PG_START_TIMEOUT=120` 可放宽）：超时会自动打印 `.dev\pg.log` 末 30 行并退出，自查见第 6 节。
 
 ---
 
@@ -95,7 +96,41 @@
 
 ---
 
-## 6. 测试房间与机器人
+## 6. 卡在 `[dev-db] 启动 PostgreSQL` 怎么自查
+
+从 v2 起 `dev-db.mjs` 的启动等待是**有上限**的（默认 60 秒，可用环境变量 `DEV_PG_START_TIMEOUT` 按秒覆盖），超时会自动打印 `.dev\pg.log` 最后 30 行并以非零码退出，不会再无限卡住。仍然看到卡住时按下面顺序判断：
+
+1. **先看日志是否已就绪**
+
+   ```powershell
+   Get-Content .\.dev\pg.log -Tail 30
+   ```
+
+   看到 `database system is ready to accept connections` 和 `listening on 127.0.0.1:55432` 就说明**数据库本身已经起来了**。
+
+2. **再看端口是否在听**
+
+   ```powershell
+   netstat -ano | findstr :55432
+   ```
+
+   出现 `LISTENING`（带 PID）即为正常。
+
+3. **日志就绪 + 端口在听，但脚本还停在「启动 PostgreSQL」** → 不是数据库问题，是**脚本在等 `pg_ctl` 子进程的管道关闭**（postgres 继承了 stdout/stderr，数据库不退管道就不关）。这正是 v2 修掉的 bug：现在 `pg_ctl` 的输出直接写 `.dev\pg.log`、只监听 `exit`，并用 TCP 探测就绪。**升级到本包 v2 即可**；旧包请直接关窗口，再执行 `stop.bat` 清掉后台 postgres。
+
+4. **日志里没有 ready** → 按日志关键字处理：
+   - `could not create shared memory` / `Permission denied` / 进程被杀 → 杀软拦截，把 `.dev\pg` 加白名单（见第 8 节常见问题）；
+   - `database files are incompatible` / `could not locate ... PG_VERSION` → 数据目录损坏，执行 `pnpm dev:db reset`（会清空本地测试数据）；
+   - `address already in use` → 55432 被别的进程占用，`stop.bat` 或结束占用进程；也可 `set DEV_DB_PORT=55433` 换端口后重启；
+   - 明确提示 `PostgreSQL 启动失败` / `exit N` → 把日志末 30 行贴给开发。
+
+5. 慢盘、杀软实时扫描、首次初始化时可放宽超时：`set DEV_PG_START_TIMEOUT=120` 后再运行 `start.bat`（单位秒）。
+
+> 卡住时直接关窗口会留下后台 `postgres.exe`，务必再跑一次 `stop.bat`，或用 `taskkill /IM postgres.exe /F` 清理后重试。
+
+---
+
+## 7. 测试房间与机器人
 
 测试包默认**已开启**测试机器人（`start.bat` 注入环境变量）：
 
@@ -123,7 +158,7 @@ BOT_LATENCY=300
 
 ---
 
-## 7. 常见问题
+## 8. 常见问题
 
 | 症状                                                                | 原因                                             | 处理                                                                                                                                             |
 | ------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -143,7 +178,7 @@ BOT_LATENCY=300
 
 ---
 
-## 8. 验收与已知限制
+## 9. 验收与已知限制
 
 拿到包后建议按这个顺序验一遍：
 
@@ -157,7 +192,7 @@ BOT_LATENCY=300
 
 已知限制：
 
-- 本包在无 Windows 的 Linux 环境产出，`.bat` 只做了静态自检（CRLF、标签、路径引用、编码），**尚未在真机 Windows 上跑过**；首次实测请留意第 7 节的杀软与 VC++ 两条。
+- 本包在无 Windows 的 Linux 环境产出，`.bat` 只做了静态自检（CRLF、标签、路径引用、编码），**尚未在真机 Windows 上跑过**；首次实测请留意第 8 节的杀软与 VC++ 两条。
 - `dev-db.mjs` 的 `pgsql\` 兼容是按官方 EDB zip 布局补的（原实现只认 `.dev\pg\bin`，首次运行会报「解压后找不到」），同样需要真机确认；若仍报找不到 `pg_ctl`，请把 `.dev\pg` 的目录结构反馈给开发。
 - 便携 PostgreSQL 只在 Windows 自动下载；macOS/Linux 本地开发请按 [R1 Windows 本地环境](R1-Windows本地环境.md) 的 `DEV_PG_BIN` 方式自备 PG 16。
 - 本地是 `http://localhost:5173` 明文直连，无 HTTPS、无反向代理；上线前必须走 [Linux 生产部署](R1-Linux生产部署.md)。
