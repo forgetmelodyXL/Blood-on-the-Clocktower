@@ -83,6 +83,16 @@ export function EntryCard(props: Props) {
             />
             测试房间（可补机器人）
           </label>
+          {config && !config.testBots ? (
+            <p className="panel-hint" data-testid="test-room-hint">
+              服务端未开启测试机器人（需 ENABLE_TEST_BOTS=true），此项不可勾选。
+            </p>
+          ) : null}
+          {!config ? (
+            <p className="panel-hint" data-testid="test-room-hint">
+              正在读取服务端配置…
+            </p>
+          ) : null}
 
           <div className="row-gap">
             <button

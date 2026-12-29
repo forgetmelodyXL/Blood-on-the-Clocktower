@@ -38,7 +38,10 @@ export function Index({ onEnter }: Props) {
   useEffect(() => {
     void refreshAuth();
     void api.getConfig().then((result) => {
-      if (result.ok) setConfig(result.config);
+      if (!result.ok) return;
+      setConfig(result.config);
+      // 服务端关了测试机器人就别保留勾选，避免 isTest 被静默改成 false。
+      if (!result.config.testBots) setTestRoom(false);
     });
   }, [refreshAuth]);
 

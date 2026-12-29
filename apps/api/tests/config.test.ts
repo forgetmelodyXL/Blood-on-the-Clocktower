@@ -16,6 +16,30 @@ afterAll(async () => {
   await db?.stop();
 });
 
+describe('测试机器人开关', () => {
+  const readConfig = async (): Promise<{ testBots: boolean }> => {
+    const server = await buildServer({ pool: db.pool });
+    await server.app.ready();
+    try {
+      const response = await server.app.inject({ method: 'GET', url: '/api/config' });
+      expect(response.statusCode).toBe(200);
+      return (response.json() as { config: { testBots: boolean } }).config;
+    } finally {
+      await server.app.close();
+    }
+  };
+
+  it('ENABLE_TEST_BOTS=true 时下发 testBots=true（前端据此放开勾选框）', async () => {
+    vi.stubEnv('ENABLE_TEST_BOTS', 'true');
+    expect((await readConfig()).testBots).toBe(true);
+  });
+
+  it('未开启时下发 testBots=false（前端据此禁用并给出原因）', async () => {
+    vi.stubEnv('ENABLE_TEST_BOTS', 'false');
+    expect((await readConfig()).testBots).toBe(false);
+  });
+});
+
 describe('备案配置', () => {
   it('通过 /api/config 下发 ICP 备案号', async () => {
     vi.stubEnv('ICP_NUMBER', ' 京ICP备12345678号-1 ');

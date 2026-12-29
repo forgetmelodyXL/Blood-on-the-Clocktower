@@ -39,6 +39,22 @@ try {
   // 没有 .env.development 时依赖 dev-db 的默认连接串
 }
 
+/** 与 apps/api/src/env.ts 一致：真实环境变量优先，文件只补缺省键。 */
+const mergedEnv = { ...fileEnv, ...process.env };
+const botFlag = mergedEnv.ENABLE_TEST_BOTS;
+const botSource =
+  process.env.ENABLE_TEST_BOTS !== undefined
+    ? '环境变量'
+    : fileEnv.ENABLE_TEST_BOTS !== undefined
+      ? '.env.development'
+      : '未设置';
+process.stdout.write(
+  `[dev] ENABLE_TEST_BOTS=${botFlag ?? '(未设置)'}（来源：${botSource}）→ 测试房间${
+    botFlag === 'true' ? '可用' : '不可用；需要时在环境变量或 .env.development 里设为 true'
+  }\n`,
+);
+process.stdout.write(`[dev] BOT_LATENCY=${mergedEnv.BOT_LATENCY ?? '(默认 500ms)'}\n`);
+
 const child = spawn(
   isWindows ? 'pnpm.cmd' : 'pnpm',
   [
@@ -55,7 +71,7 @@ const child = spawn(
   {
     cwd: ROOT,
     stdio: 'inherit',
-    env: { ...fileEnv, ...process.env },
+    env: mergedEnv,
     shell: isWindows,
   },
 );

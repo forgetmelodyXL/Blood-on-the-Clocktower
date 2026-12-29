@@ -111,6 +111,11 @@ export function CreateWizard({
             />
             测试房间（可补机器人）
           </label>
+          {allowTest ? null : (
+            <p className="panel-hint" data-testid="wizard-test-room-hint">
+              服务端未开启测试机器人（需 ENABLE_TEST_BOTS=true），本次只能创建正式房间。
+            </p>
+          )}
         </>
       ) : null}
 

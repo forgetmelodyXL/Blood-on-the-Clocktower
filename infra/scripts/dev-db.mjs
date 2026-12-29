@@ -299,13 +299,41 @@ async function waitForPort(timeoutMs = START_TIMEOUT_MS) {
   return false;
 }
 
+/**
+ * 只改 DATABASE_URL 一行，其余键原样保留。
+ *
+ * 早期实现每次都整篇重写 .env.development（只留 DATABASE_URL），用户写在里面的
+ * ENABLE_TEST_BOTS / BOT_LATENCY 会被冲掉：`/api/config` 因此恒为 testBots=false，
+ * 建房页的「测试房间」勾选框永远灰着、房内也补不了机器人。
+ */
 async function writeEnvFile() {
-  const body = [
-    '# 由 `pnpm dev:db start` 生成：便携版 PostgreSQL 16（端口 55432）。',
-    `DATABASE_URL=${DATABASE_URL}`,
-    '',
-  ].join('\n');
-  await writeFile(ENV_FILE, body, 'utf8');
+  const assignment = `DATABASE_URL=${DATABASE_URL}`;
+  let body = null;
+  try {
+    body = await readFile(ENV_FILE, 'utf8');
+  } catch {
+    // 首次运行没有文件：下面按默认头 + DATABASE_URL 生成
+  }
+  const lines = (body ?? '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  let replaced = false;
+  const merged = lines.flatMap((line) => {
+    const trimmed = line.trim();
+    const eq = trimmed.indexOf('=');
+    if (!trimmed.startsWith('#') && eq > 0 && trimmed.slice(0, eq).trim() === 'DATABASE_URL') {
+      replaced = true;
+      return [assignment];
+    }
+    return [line];
+  });
+  if (!replaced) merged.push(assignment);
+  const text = `${merged.join('\n').replace(/^\n+/, '').replace(/\n+$/, '')}\n`;
+  await writeFile(
+    ENV_FILE,
+    body === null
+      ? `# 由 \`pnpm dev:db start\` 生成：只维护 DATABASE_URL 一行，其它键不会被覆盖。\n${text}`
+      : text,
+    'utf8',
+  );
 }
 
 /**
