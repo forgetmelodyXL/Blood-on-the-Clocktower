@@ -89,9 +89,17 @@ function sha256(file) {
   return createHash('sha256').update(file).digest('hex');
 }
 
+/** 官方 EDB 二进制 zip 解压后多一层 pgsql\：两种布局都认。 */
+async function portableBinDir() {
+  for (const dir of [path.join(PG_DIR, 'bin'), path.join(PG_DIR, 'pgsql', 'bin')]) {
+    if (await exists(path.join(dir, exe('pg_ctl')))) return dir;
+  }
+  return null;
+}
+
 async function downloadPortable() {
-  const target = path.join(PG_DIR, 'bin', exe('pg_ctl'));
-  if (await exists(target)) return path.join(PG_DIR, 'bin');
+  const cached = await portableBinDir();
+  if (cached) return cached;
 
   await mkdir(PG_DIR, { recursive: true });
   const archive = path.join(PG_DIR, `postgres-${MANIFEST.version}.zip`);
@@ -133,8 +141,12 @@ async function downloadPortable() {
   const { default: extract } = await import('extract-zip');
   log('解压便携版 PostgreSQL…');
   await extract(archive, { dir: PG_DIR });
-  const binDir = path.join(PG_DIR, 'bin');
-  if (!(await exists(binDir))) fail(`解压后找不到 ${binDir}`);
+  const binDir = await portableBinDir();
+  if (!binDir) {
+    fail(
+      `解压后找不到 pg_ctl：${path.join(PG_DIR, 'bin')} 或 ${path.join(PG_DIR, 'pgsql', 'bin')}`,
+    );
+  }
   return binDir;
 }
 

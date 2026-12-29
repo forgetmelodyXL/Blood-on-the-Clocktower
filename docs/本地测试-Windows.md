@@ -1,0 +1,161 @@
+# Windows 本地测试包（v1）
+
+> 面向：拿到 `botc-local-win-v1.zip` 的同事。**不装 Docker、不装 PostgreSQL**，解压后双击一次就能把整站跑起来。
+> 基线：仓库 `main` 的 `3eb652f`。本包新增 `scripts/windows/start.bat`、`scripts/windows/stop.bat`、本文件与 `.env.development.example`；另在 `infra/scripts/dev-db.mjs` 做了一处解压路径兼容（官方 PG zip 解压后自带 `pgsql\` 一层），**未改动任何业务逻辑**。
+> 机制与 [R1 Windows 本地环境](R1-Windows本地环境.md) 相同（便携 PG + `pnpm dev`）；本文件只覆盖「测试包」视角：一键脚本、首次下载、常见问题、测试房间与机器人。
+> 部署到服务器见 [Linux 生产部署](R1-Linux生产部署.md)，跨平台约定见 [R1 环境与部署约定](R1-环境与部署约定.md)。
+
+---
+
+## 1. 包里有什么
+
+| 路径                        | 说明                                             |
+| --------------------------- | ------------------------------------------------ |
+| `scripts\windows\start.bat` | 一键启动：环境检查 → pnpm → 装依赖 → `pnpm dev`  |
+| `scripts\windows\stop.bat`  | 一键停止：放端口 → 结束 node → 停便携 PostgreSQL |
+| `.env.development.example`  | 本地默认值（含测试机器人开关）                   |
+| `docs\本地测试-Windows.md`  | 本文件                                           |
+| 其余目录                    | 仓库源码（`apps/` `packages/` `infra/` `e2e/`）  |
+
+包内**不含** `node_modules`、`.dev`、`dist`、`coverage`、`.git`、pnpm 缓存：这些都在首次运行时由脚本本机生成。
+
+---
+
+## 2. 前置条件
+
+| 项       | 要求                                                    | 检查命令  |
+| -------- | ------------------------------------------------------- | --------- |
+| 系统     | Windows 10 21H2+ / Windows 11，64 位                    | `winver`  |
+| Node.js  | **≥ 20**（`start.bat` 会拦低于 20 的版本）；推荐 22 LTS | `node -v` |
+| 磁盘     | ≥ 4GB 可用（依赖约 300MB + PG 约 300MB + 数据）         | `dir C:\` |
+| 网络     | 首次要联网（下载 pnpm、依赖、便携 PostgreSQL）          | —         |
+| 仓库位置 | **纯 ASCII、无空格、短路径**，推荐 `C:\dev\botc`        | —         |
+| 权限     | 普通用户即可；corepack 写入失败时才需要管理员一次       | —         |
+
+> 项目 `package.json` 的 `engines` 写的是 `node >= 22`：脚本按 ≥20 放行（满足测试包要求），但**建议直接装 22 LTS**，与 CI 保持一致。下载地址：<https://nodejs.org/zh-cn/download>。
+
+`start.bat` 会自己完成这些事，不需要手工 `corepack enable` / `pnpm install`：
+
+1. 检查 Node.js ≥ 20（不满足时给出下载地址）；
+2. 从 `package.json` 的 `packageManager` 读取版本（当前 `pnpm@10.12.4`），用 corepack 启用；
+3. 首次运行（没有 `node_modules`）自动 `pnpm install`；
+4. 检查 3000 / 5173 / 55432 是否被占用；
+5. 注入 `ENABLE_TEST_BOTS=true`、`BOT_LATENCY=300`，然后 `pnpm dev`（内部会下载并启动便携 PostgreSQL 16）。
+
+---
+
+## 3. 一键启动（3 步）
+
+1. **解压** zip 到纯 ASCII 目录，例如 `C:\dev\botc`。
+   解压后该目录里应直接看到 `package.json`、`apps`、`scripts\windows\start.bat`。
+2. **双击** `scripts\windows\start.bat`（或在 cmd 里执行 `scripts\windows\start.bat`）。
+   建议首次用 cmd 窗口运行，方便看日志。
+3. 等首次下载完成后，浏览器打开 **<http://localhost:5173>**。
+
+启动成功的标志：
+
+- 窗口里先出现 `[检查] pnpm 10.12.4 已就绪`、`[启动] pnpm dev ...`；
+- `[dev-db] 就绪：postgresql://postgres:dev@localhost:55432/botc`；
+- `api` 与 `web` 两行日志交替输出，浏览器能打开首页并建房。
+
+> 启动脚本会 `cd` 到仓库根目录，双击即可，不需要手动切目录。
+> 端口被占用时脚本会直接告诉你占用 PID 与 `taskkill` 命令，不会抛 `EADDRINUSE` 堆栈。
+
+---
+
+## 4. 首次运行要下载多少（约 600MB，只下一次）
+
+| 内容               | 落盘位置                                        | 体积     | 说明                                           |
+| ------------------ | ----------------------------------------------- | -------- | ---------------------------------------------- |
+| pnpm 本体          | corepack 缓存（`%LOCALAPPDATA%\node\corepack`） | 几 MB    | `corepack prepare pnpm@10.12.4`                |
+| 项目依赖           | 仓库 `node_modules\`                            | 约 300MB | `pnpm install`，版本由 `pnpm-lock.yaml` 锁定   |
+| 便携 PostgreSQL 16 | `.dev\pg\`                                      | 约 300MB | 首次 `pnpm dev` 自动下载 + 解压（校验 sha256） |
+| 数据库数据目录     | `.dev\pgdata\`                                  | 约 50MB  | `initdb` 生成，测试对局数据都在这里            |
+
+- 只下载一次：之后启动直接复用；删掉 `.dev\` 会重新下载 PG，删掉 `node_modules\` 会重新装依赖。
+- 官方二进制 zip 解压后二进制在 `.dev\pg\pgsql\bin\`（`psql.exe`、`pg_ctl.exe` 都在这里；`dev-db.mjs` 已兼容该布局）。
+- 下载慢是正常的（境外站点）。公司网络需要代理时，先在同一个窗口设置 `HTTP_PROXY` / `HTTPS_PROXY` 再运行脚本。
+- `.dev\`、`node_modules\` 都在 `.gitignore` 里，不会污染仓库。
+
+---
+
+## 5. 停止
+
+**双击 `scripts\windows\stop.bat`**，它按顺序做三件事：
+
+1. 结束监听 3000 / 5173 的进程（api、Vite）；
+2. 清理命令行里包含本仓库路径的 `node.exe`（pnpm、tsx、concurrently 等残留）；
+3. 执行 `pnpm dev:db stop` 正常关停便携 PostgreSQL（`pg_ctl stop -m fast`）。
+
+最后会打印 3000 / 5173 / 55432 三个端口的占用状态，方便确认是否退干净。
+
+也可以直接在启动窗口按 `Ctrl+C`：cmd 可能问「终止批处理操作吗(Y/N)」，选 `N` 让脚本收尾；若数据库仍在跑，再执行一次 `stop.bat`。
+
+---
+
+## 6. 测试房间与机器人
+
+测试包默认**已开启**测试机器人（`start.bat` 注入环境变量）：
+
+```bat
+ENABLE_TEST_BOTS=true
+BOT_LATENCY=300
+```
+
+用法：
+
+1. 打开 <http://localhost:5173>，用账号登录后在首页建房；
+2. 勾选 **「测试房间（可补机器人）」** —— 该勾选框只有在 `ENABLE_TEST_BOTS=true` 时才可点（未开启时是灰的，且服务端会把 `isTest` 强制为 false）；
+3. 进房成为说书人（ST），在座位环上点 **「补机器人」** 把空位填上，点 **「撤机器人」** 移除；测试房间 2 人即可开局（正式房间至少 5 人）。
+
+调整方式：
+
+| 需求             | 做法                                                                  |
+| ---------------- | --------------------------------------------------------------------- |
+| 观察节奏再慢一点 | 启动前 `set BOT_LATENCY=800` 再运行 `start.bat`（脚本不覆盖已有变量） |
+| 压测/满速        | `set BOT_LATENCY=0`（`infra/scripts/loadtest.mjs` 也要求 0）          |
+| 关掉测试机器人   | `set ENABLE_TEST_BOTS=false` 后运行 `start.bat`                       |
+| 改完想恢复默认   | 关掉窗口重开（`set` 只对当前窗口有效），或删掉该环境变量              |
+
+> 为什么不用 `.env.development` 配开关：`infra/scripts/dev-db.mjs` 每次启动都会重写 `.env.development`，只保留 `DATABASE_URL`，写进去会被覆盖。`.env.development.example` 里同样写好了这两个值，但**真正稳定生效的是环境变量**，`start.bat` 已经代劳。
+
+---
+
+## 7. 常见问题
+
+| 症状                                                                | 原因                                             | 处理                                                                                                                          |
+| ------------------------------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `postgres.exe` 启动失败 / 进程刚起来就被杀 / 报权限错误             | 杀软、EDR、公司管控软件拦截陌生二进制监听端口    | 把 `<仓库>\.dev\pg\bin` 加入杀软信任目录/排除项，再运行 `start.bat`；仍不行时把 `.dev\pg` 整个删掉重下                        |
+| 提示找不到 `VCRUNTIME140.dll`、`MSVCP140.dll`，或 0xc000007b        | 系统缺 VC++ 运行库（PG 官方二进制依赖）          | 安装 **Microsoft Visual C++ 2015-2022 Redistributable (x64)**：<https://aka.ms/vs/17/release/vc_redist.x64.exe>，装完重启终端 |
+| `initdb` 报路径无效 / 实例起不来 / `pnpm install` 报 `ENAMETOOLONG` | 仓库路径含中文、空格，或路径过长                 | 解压到 `C:\dev\botc` 这类纯 ASCII 短路径；`git config --global core.longpaths true`；不要放在 OneDrive/坚果云同步目录         |
+| 端口 3000 / 5173 被占用                                             | 上次的进程没退干净，或本机别的服务占着           | 先运行 `stop.bat`；或用脚本提示的命令：`netstat -ano \| findstr :3000` → `taskkill /PID <PID> /F`                             |
+| 端口 55432 被占用                                                   | 上次 PG 没正常退出，或本机已有 PostgreSQL 实例   | `stop.bat`；`Get-NetTCPConnection -LocalPort 55432 -State Listen` 找占用者；确认无用后结束进程                                |
+| 中文提示显示成乱码                                                  | 控制台代码页不是 UTF-8                           | 脚本已 `chcp 65001`；若仍乱码，用 Windows Terminal 或 PowerShell 7 运行；日志本身不影响功能                                   |
+| `corepack enable` 报 EPERM / 拒绝访问                               | Node 装在 `C:\Program Files`，当前用户无写权限   | 以管理员身份打开一次终端执行 `corepack enable`，之后普通权限即可运行                                                          |
+| `pnpm 版本与 package.json 不一致`                                   | PATH 里还有别的 pnpm（如 `npm i -g pnpm` 装的）  | 卸载它，或把 corepack 的 shim 目录放到 PATH 最前面；不要绕过 `packageManager` 锁版本                                          |
+| 首次下载卡住 / 下载失败                                             | 代理、公司防火墙拦 `get.enterprisedb.com`        | 设置 `HTTP_PROXY` / `HTTPS_PROXY` 后重试；删除 `.dev\pg` 重下；不要把来源不明的 PG 二进制塞进 `.dev\pg`（有 sha256 校验）     |
+| 页面能开但接口 500 / 数据库连不上                                   | PG 没起来，或 `.env.development` 被改坏          | `pnpm dev:db status` 看状态；`pnpm dev:db reset` 重建本地库（会清空测试数据）                                                 |
+| 浏览器跳到 5174                                                     | 5173 被占，Vite 自动换端口（手工 `pnpm dev` 时） | 用 `stop.bat` 清掉旧进程；坚持换端口时同步改 `.env.development` 的 `WEB_ORIGIN`                                               |
+
+更多细节（数据目录、验收清单、本地与生产的差异）见 [R1 Windows 本地环境](R1-Windows本地环境.md)。
+
+---
+
+## 8. 验收与已知限制
+
+拿到包后建议按这个顺序验一遍：
+
+| #   | 检查                                             | 期望                                           |
+| --- | ------------------------------------------------ | ---------------------------------------------- |
+| 1   | 删掉 `node_modules`、`.dev` 后双击 `start.bat`   | 自动装依赖、下载 PG，最后起 3000 / 5173        |
+| 2   | <http://localhost:5173>                          | 首页可打开，能建房 → 就座 → 发牌               |
+| 3   | 勾「测试房间（可补机器人）」→ 说书人「补机器人」 | 机器人入座，2 人即可开局                       |
+| 4   | 占用 5173 后再次运行 `start.bat`                 | 打印占用端口与 PID，不抛堆栈                   |
+| 5   | 双击 `stop.bat`                                  | node 进程退出、`pg_ctl` 停止、端口自检显示空闲 |
+
+已知限制：
+
+- 本包在无 Windows 的 Linux 环境产出，`.bat` 只做了静态自检（CRLF、标签、路径引用、编码），**尚未在真机 Windows 上跑过**；首次实测请留意第 7 节的杀软与 VC++ 两条。
+- `dev-db.mjs` 的 `pgsql\` 兼容是按官方 EDB zip 布局补的（原实现只认 `.dev\pg\bin`，首次运行会报「解压后找不到」），同样需要真机确认；若仍报找不到 `pg_ctl`，请把 `.dev\pg` 的目录结构反馈给开发。
+- 便携 PostgreSQL 只在 Windows 自动下载；macOS/Linux 本地开发请按 [R1 Windows 本地环境](R1-Windows本地环境.md) 的 `DEV_PG_BIN` 方式自备 PG 16。
+- 本地是 `http://localhost:5173` 明文直连，无 HTTPS、无反向代理；上线前必须走 [Linux 生产部署](R1-Linux生产部署.md)。
