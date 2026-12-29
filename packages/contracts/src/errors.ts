@@ -1,0 +1,84 @@
+/**
+ * 统一错误码（§2.6）。所有命令 ack 与 HTTP 错误共用这一份枚举，前端按 code 映射文案，
+ * `message` 只作兜底。任何会暴露"阶段/权限/设置状态"的差异都必须收敛到同一个码，
+ * 尤其是 `SETTINGS_LOCKED`（D19：非房主 / 阶段不对 / 已锁定共用）与 `WHISPER_UNAVAILABLE`
+ * （D19：hidden 模式下"占线""被拒""离线"同码）。
+ */
+export const ERROR_CODES = [
+  'AUTH_REQUIRED',
+  'AUTH_FORBIDDEN',
+  'GAME_NOT_FOUND',
+  'GAME_ENDED',
+  'PHASE_NOT_ALLOWED',
+  'SETTINGS_LOCKED',
+  'SCRIPT_LOCKED',
+  'SEAT_INVALID',
+  'SEAT_TAKEN',
+  'NOT_SEATED',
+  'ROLE_NOT_DEALT',
+  'NOMINATION_NOT_ALLOWED',
+  'VOTE_NOT_ALLOWED',
+  'WHISPER_UNAVAILABLE',
+  'WHISPER_COOLDOWN',
+  'WHISPER_RATE_LIMITED',
+  'CHANNEL_CLOSED',
+  'RATE_LIMITED',
+  'CONFLICT_REVISION',
+  'INVALID_COMMAND',
+  'STORAGE_ERROR',
+  // 账号与认证（§2.15.10）。刻意不设 ACCOUNT_LOCKED / USER_NOT_FOUND：
+  // 这两个码本身就是账号存在性泄漏。
+  'INVALID_CREDENTIALS',
+  'USERNAME_TAKEN',
+  'WEAK_PASSWORD',
+  'RECOVERY_CODE_INVALID',
+  // 测试机器人（§2.16.2）。
+  'BOTS_DISABLED',
+  'NOT_TEST_GAME',
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+/** 错误码 → HTTP 状态码；命令 ack 与 REST 同源，避免两处各写一遍映射。 */
+export const ERROR_STATUS: Record<ErrorCode, number> = {
+  AUTH_REQUIRED: 401,
+  AUTH_FORBIDDEN: 403,
+  GAME_NOT_FOUND: 404,
+  GAME_ENDED: 409,
+  PHASE_NOT_ALLOWED: 409,
+  SETTINGS_LOCKED: 409,
+  SCRIPT_LOCKED: 409,
+  SEAT_INVALID: 409,
+  SEAT_TAKEN: 409,
+  NOT_SEATED: 409,
+  ROLE_NOT_DEALT: 409,
+  NOMINATION_NOT_ALLOWED: 409,
+  VOTE_NOT_ALLOWED: 409,
+  WHISPER_UNAVAILABLE: 409,
+  WHISPER_COOLDOWN: 409,
+  WHISPER_RATE_LIMITED: 429,
+  CHANNEL_CLOSED: 409,
+  RATE_LIMITED: 429,
+  CONFLICT_REVISION: 409,
+  INVALID_COMMAND: 400,
+  STORAGE_ERROR: 503,
+  INVALID_CREDENTIALS: 401,
+  USERNAME_TAKEN: 409,
+  WEAK_PASSWORD: 400,
+  RECOVERY_CODE_INVALID: 400,
+  BOTS_DISABLED: 403,
+  NOT_TEST_GAME: 409,
+};
+
+export interface EngineError {
+  code: ErrorCode;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+export function engineError(
+  code: ErrorCode,
+  message: string,
+  details?: Record<string, unknown>,
+): EngineError {
+  return details ? { code, message, details } : { code, message };
+}

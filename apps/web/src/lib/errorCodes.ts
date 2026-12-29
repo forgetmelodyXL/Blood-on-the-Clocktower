@@ -1,0 +1,46 @@
+import type { ErrorCode } from '@botc/contracts';
+
+/**
+ * 错误码 → 文案（§2.6）。`message` 只作兜底，避免把服务端内部措辞当接口。
+ * `hidden` 耳语模式下 `WHISPER_UNAVAILABLE` 不再细分占线/被拒（§5.2）。
+ */
+export const ERROR_TEXT: Record<ErrorCode, string> = {
+  AUTH_REQUIRED: '请先登录或设置昵称',
+  AUTH_FORBIDDEN: '没有权限执行该操作',
+  GAME_NOT_FOUND: '房间不存在或已散场',
+  GAME_ENDED: '对局已结束',
+  PHASE_NOT_ALLOWED: '当前阶段不能这么做',
+  SETTINGS_LOCKED: '房间设置已锁定',
+  SCRIPT_LOCKED: '剧本已锁定',
+  SEAT_INVALID: '座位不存在或未就座',
+  SEAT_TAKEN: '该座位已被占用',
+  NOT_SEATED: '请先坐下',
+  ROLE_NOT_DEALT: '还没有发牌',
+  NOMINATION_NOT_ALLOWED: '现在不能提名',
+  VOTE_NOT_ALLOWED: '现在不能投票',
+  WHISPER_UNAVAILABLE: '暂时无法发起耳语，请稍后再试',
+  WHISPER_COOLDOWN: '请稍后再邀请',
+  WHISPER_RATE_LIMITED: '发起耳语过于频繁',
+  CHANNEL_CLOSED: '该频道当前不可用',
+  RATE_LIMITED: '操作太快，请稍后再试',
+  CONFLICT_REVISION: '状态已变化，已刷新',
+  INVALID_COMMAND: '请求不合法',
+  STORAGE_ERROR: '操作未保存，请重试',
+  INVALID_CREDENTIALS: '登录名或密码不正确',
+  USERNAME_TAKEN: '该登录名已被占用',
+  WEAK_PASSWORD: '密码强度不足（至少 10 位）',
+  RECOVERY_CODE_INVALID: '恢复码不正确',
+  BOTS_DISABLED: '测试机器人未开启',
+  NOT_TEST_GAME: '不是测试房间',
+};
+
+export interface UiError {
+  code: string;
+  message: string;
+}
+
+export function textOf(error: UiError | undefined): string {
+  if (!error) return '操作失败';
+  const mapped = ERROR_TEXT[error.code as ErrorCode];
+  return mapped ?? error.message;
+}

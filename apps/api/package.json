@@ -1,0 +1,35 @@
+{
+  "name": "@botc/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsup",
+    "start": "node dist/index.js",
+    "db:migrate": "tsx src/migrate.ts",
+    "test": "vitest run",
+    "reset-password": "node dist/cli/reset-password.js",
+    "test:auth": "vitest run tests/auth.test.ts"
+  },
+  "dependencies": {
+    "@botc/content": "workspace:*",
+    "@botc/contracts": "workspace:*",
+    "@botc/engine": "workspace:*",
+    "@fastify/cookie": "^11.0.2",
+    "@node-rs/argon2": "^2.2.2",
+    "fastify": "^5.4.0",
+    "pg": "^8.23.1",
+    "socket.io": "^4.8.1",
+    "zod": "^3.25.67"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/pg": "^8.23.1",
+    "embedded-postgres": "17.12.0-beta.19",
+    "tsup": "^8.5.0",
+    "tsx": "^4.20.3",
+    "vitest": "^3.2.7"
+  }
+}

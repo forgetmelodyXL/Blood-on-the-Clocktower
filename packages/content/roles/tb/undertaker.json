@@ -1,0 +1,20 @@
+{
+  "id": "undertaker",
+  "nameZh": "送葬者",
+  "nameEn": "Undertaker",
+  "team": "townsfolk",
+  "abilityTags": [],
+  "abilityText": "每个夜晚*，你会得知今天白天死于处决的玩家的角色。",
+  "nightOrder": {
+    "first": 0,
+    "other": 56
+  },
+  "nightPrompt": {
+    "text": "如果有玩家今天白天死于处决，唤醒送葬者并对他展示那名玩家的角色标记。",
+    "input": "none",
+    "optional": true
+  },
+  "reminderTokens": ["死于今日"],
+  "globalTokens": [],
+  "setup": null
+}

@@ -1,0 +1,7 @@
+{
+  "version": "16.6-1",
+  "platform": "windows-x64",
+  "url": "https://get.enterprisedb.com/postgresql/postgresql-16.6-1-windows-x64-binaries.zip",
+  "sha256": "",
+  "note": "sha256 首次下载后由 dev-db.mjs 写回并提交；留空表示尚未钉住（TOFU）。"
+}

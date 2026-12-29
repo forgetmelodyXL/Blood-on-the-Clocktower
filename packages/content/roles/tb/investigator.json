@@ -1,0 +1,20 @@
+{
+  "id": "investigator",
+  "nameZh": "调查员",
+  "nameEn": "Investigator",
+  "team": "townsfolk",
+  "abilityTags": [],
+  "abilityText": "在你的首个夜晚，你会得知两名玩家和一个爪牙角色：这两名玩家之一是该角色（或者你会得知没有爪牙在场）。",
+  "nightOrder": {
+    "first": 34,
+    "other": 0
+  },
+  "nightPrompt": {
+    "text": "展示那个爪牙角色标记。指向被你标记“爪牙”和“错误”的两名玩家。",
+    "input": "none",
+    "optional": false
+  },
+  "reminderTokens": ["爪牙", "错误"],
+  "globalTokens": [],
+  "setup": null
+}

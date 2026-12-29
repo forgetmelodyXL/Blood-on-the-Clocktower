@@ -1,0 +1,20 @@
+{
+  "id": "washerwoman",
+  "nameZh": "洗衣妇",
+  "nameEn": "Washerwoman",
+  "team": "townsfolk",
+  "abilityTags": [],
+  "abilityText": "在你的首个夜晚，你会得知两名玩家和一个镇民角色：这两名玩家之一是该角色。",
+  "nightOrder": {
+    "first": 32,
+    "other": 0
+  },
+  "nightPrompt": {
+    "text": "展示那个镇民角色标记。指向被你标记“镇民”和“错误”的两名玩家。",
+    "input": "none",
+    "optional": false
+  },
+  "reminderTokens": ["镇民", "错误"],
+  "globalTokens": [],
+  "setup": null
+}

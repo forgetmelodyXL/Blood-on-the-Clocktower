@@ -1,0 +1,219 @@
+import type { ChatMessage, CommandType, GameView } from '@botc/contracts';
+
+export interface ApiError {
+  code: string;
+  message: string;
+}
+
+export type ApiResult<T> = ({ ok: true } & T) | { ok: false; error: ApiError };
+
+async function request<T>(path: string, init?: RequestInit): Promise<ApiResult<T>> {
+  const response = await fetch(path, {
+    headers: { 'content-type': 'application/json' },
+    credentials: 'same-origin',
+    ...init,
+  });
+  const body = (await response.json()) as ApiResult<T>;
+  return body;
+}
+
+export interface AuthUser {
+  userId: string;
+  nickname: string;
+  kind: 'guest' | 'account' | 'bot';
+  username: string | null;
+}
+
+export interface AppConfig {
+  testBots: boolean;
+  registrationMode: 'open' | 'invite' | 'closed';
+  originGuard: boolean;
+  imageHosts: string[];
+  allowGlobalScripts: boolean;
+  icpNumber: string | null;
+  icpPoliceNumber: string | null;
+}
+
+export interface ScriptSummary {
+  id: string;
+  version: number;
+  versionId: string;
+  name: string;
+  source: 'builtin' | 'imported';
+  visibility: 'private' | 'shared';
+  roleCount: number;
+  isCustom: boolean;
+  logoUrl?: string;
+  compositionSource: 'script' | 'derived';
+  owned: boolean;
+}
+
+export interface ScriptIssue {
+  level: 'error' | 'warning';
+  path: string;
+  message: string;
+}
+
+export interface ScriptDetail {
+  id: string;
+  version: number;
+  versionId: string;
+  source: 'builtin' | 'imported';
+  name: string;
+  roles: Array<{
+    id: string;
+    nameZh: string;
+    team: string;
+    abilityText: string;
+    imageUrl?: string;
+  }>;
+}
+
+export function getScripts() {
+  return request<{ scripts: ScriptSummary[] }>('/api/scripts');
+}
+
+export function getScript(scriptId: string) {
+  return request<{ script: ScriptDetail }>(`/api/scripts/${encodeURIComponent(scriptId)}`);
+}
+
+export function importScript(json: string, share: boolean) {
+  return request<{
+    created: boolean;
+    script: ScriptSummary;
+    issues: ScriptIssue[];
+    stats: { roles: number; travelers: number; images: number; imageFallbacks: number };
+  }>('/api/scripts/import', {
+    method: 'POST',
+    body: JSON.stringify({ json, share }),
+  });
+}
+
+export function shareScript(scriptId: string, shared: boolean) {
+  return request<{ script: ScriptSummary | null }>(
+    `/api/scripts/${encodeURIComponent(scriptId)}/share`,
+    { method: 'POST', body: JSON.stringify({ shared }) },
+  );
+}
+
+export function switchScript(gameId: string, scriptId: string) {
+  return request<{ view: GameView }>(`/api/games/${gameId}/script`, {
+    method: 'POST',
+    body: JSON.stringify({ scriptId }),
+  });
+}
+
+export function getMe() {
+  return request<{ user: { userId: string; nickname: string } }>('/api/me');
+}
+
+export function getConfig() {
+  return request<{ config: AppConfig }>('/api/config');
+}
+
+export function authMe() {
+  return request<{ user: AuthUser }>('/api/auth/me');
+}
+
+export function register(
+  username: string,
+  password: string,
+  nickname?: string,
+  inviteCode?: string,
+) {
+  return request<{ user: AuthUser; recoveryCode: string }>('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ username, password, nickname, inviteCode }),
+  });
+}
+
+export function login(username: string, password: string) {
+  return request<{ user: AuthUser }>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export function logout() {
+  return request<Record<string, never>>('/api/auth/logout', { method: 'POST' });
+}
+
+export function upgrade(username: string, password: string) {
+  return request<{ user: AuthUser; recoveryCode: string }>('/api/auth/upgrade', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export function recover(username: string, recoveryCode: string, password: string) {
+  return request<{ recoveryCode: string }>('/api/auth/recover', {
+    method: 'POST',
+    body: JSON.stringify({ username, recoveryCode, password }),
+  });
+}
+
+export function createGame(
+  nickname: string,
+  options: {
+    isTest?: boolean;
+    scriptId?: string;
+    settings?: { whisperVisibility: 'public' | 'hidden' };
+  } = {},
+) {
+  return request<{ gameId: string; roomCode: string; view: GameView }>('/api/games', {
+    method: 'POST',
+    body: JSON.stringify({
+      nickname,
+      isTest: options.isTest,
+      scriptId: options.scriptId,
+      settings: options.settings,
+    }),
+  });
+}
+
+export function joinGame(code: string, nickname: string) {
+  return request<{ gameId: string; roomCode: string; view: GameView }>(
+    `/api/games/${encodeURIComponent(code)}/join`,
+    { method: 'POST', body: JSON.stringify({ nickname }) },
+  );
+}
+
+export function takeSeat(gameId: string, seat: number) {
+  return request<{ seq: number; view: GameView }>(`/api/games/${gameId}/seat`, {
+    method: 'POST',
+    body: JSON.stringify({ seat }),
+  });
+}
+
+/** 断线/冲突后的权威快照；与 socket 的 `view` 同源。 */
+export function getView(gameId: string) {
+  return request<{ view: GameView }>(`/api/games/${gameId}/view`);
+}
+
+/** 复盘导出地址（M5）：脱敏默认，`reveal` 由服务端二次校验身份。 */
+export function reviewPath(gameId: string, reveal: boolean): string {
+  return `/api/games/${gameId}/review${reveal ? '?reveal=1' : ''}`;
+}
+
+export function getChats(
+  gameId: string,
+  channel: string,
+  before?: { at: number; id: string },
+  limit = 30,
+) {
+  const params = new URLSearchParams({ channel, limit: String(limit) });
+  if (before) {
+    params.set('beforeAt', String(before.at));
+    params.set('beforeId', before.id);
+  }
+  return request<{ messages: ChatMessage[]; hasMore: boolean }>(
+    `/api/games/${gameId}/chats?${params.toString()}`,
+  );
+}
+
+export function sendCommand(gameId: string, type: CommandType, payload: unknown = {}) {
+  return request<{ seq: number; view: GameView }>(`/api/games/${gameId}/commands`, {
+    method: 'POST',
+    body: JSON.stringify({ id: crypto.randomUUID(), type, payload }),
+  });
+}

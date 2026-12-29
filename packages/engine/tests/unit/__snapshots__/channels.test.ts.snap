@@ -1,0 +1,1692 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
+{
+  "dawn:player1": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "dawn:player3": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "dawn:spectator": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "spectator",
+          "kind": "group",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "dawn:st": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 2,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 5,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "day:player1": {
+    "canOpenWhisper": true,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "day:player3": {
+    "canOpenWhisper": true,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "day:spectator": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "spectator",
+          "kind": "group",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "day:st": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 2,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 5,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "ended:player1": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "ended:player3": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "ended:spectator": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "spectator",
+          "kind": "group",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "ended:st": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 2,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 5,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "execution:player1": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "execution:player3": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "execution:spectator": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "spectator",
+          "kind": "group",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "execution:st": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 2,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 5,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "lobby:player1": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "lobby:player3": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "lobby:spectator": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "spectator",
+          "kind": "group",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "lobby:st": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 2,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 5,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "night:player1": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "night:player3": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "evil",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "night:spectator": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "spectator",
+          "kind": "group",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "night:st": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 2,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 5,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "evil",
+          "kind": "group",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "nomination:player1": {
+    "canOpenWhisper": true,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "nomination:player3": {
+    "canOpenWhisper": true,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "nomination:spectator": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "spectator",
+          "kind": "group",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "nomination:st": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 2,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 5,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "setup:player1": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "setup:player3": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "setup:spectator": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "spectator",
+          "kind": "group",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "setup:st": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 2,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 5,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "voting:player1": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "voting:player3": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "voting:spectator": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": false,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "spectator",
+          "kind": "group",
+        },
+      },
+    ],
+    "voice": null,
+  },
+  "voting:st": {
+    "canOpenWhisper": false,
+    "text": [
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "public",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "id": "st-announce",
+          "kind": "group",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 1,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 2,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 3,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 4,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+      {
+        "canWrite": true,
+        "channel": {
+          "a": {
+            "kind": "st",
+          },
+          "b": {
+            "index": 5,
+            "kind": "seat",
+          },
+          "kind": "dm",
+        },
+      },
+    ],
+    "voice": null,
+  },
+}
+`;

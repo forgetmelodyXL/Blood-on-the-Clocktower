@@ -1,0 +1,93 @@
+import type {
+  GameEvent,
+  GameSettings,
+  GameTruth,
+  Phase,
+  ScriptDefinition,
+  Seat,
+} from '@botc/contracts';
+
+export type GameStatus = 'lobby' | 'playing' | 'ended';
+
+/** `games` 行的内存投影；事件之外的创建期常量从这一份快照读取。 */
+export interface GameSnapshot {
+  id: string;
+  roomCode: string;
+  scriptId: string;
+  scriptVersionId: string;
+  stUserId: string;
+  seatCount: number;
+  status: GameStatus;
+  phase: Phase;
+  day: number;
+  seq: number;
+  settings: GameSettings;
+  /** 测试局（§2.16.4）：不影响回放规则，只影响入口可见性与数据保留。 */
+  isTest: boolean;
+}
+
+export interface StoredScript {
+  id: string;
+  scriptId: string;
+  name: string;
+  version: number;
+  fingerprint: string;
+  source: 'builtin' | 'imported';
+  ownerUserId: string | null;
+  visibility: 'private' | 'shared';
+  definition: ScriptDefinition;
+}
+
+/** `chats` 行（§2.8）：历史分页只读这一张表，不回放事件。 */
+export interface ChatRecord {
+  id: string;
+  channel: string;
+  senderSeat: number | null;
+  text: string;
+  at: number;
+  system: boolean;
+}
+
+export interface ChatPage {
+  channel: string;
+  before: { at: number; id: string } | null;
+  limit: number;
+}
+
+export interface GamePersistence {
+  insertGame(record: GameSnapshot, seats: Seat[], events: GameEvent[]): Promise<void>;
+  listActive(): Promise<GameSnapshot[]>;
+  findById(gameId: string): Promise<GameSnapshot | null>;
+  findByCode(roomCode: string): Promise<GameSnapshot | null>;
+  /** 换剧本只发生在大厅，版本号随行更新，保证重放/复盘用同一份规则。 */
+  updateScriptVersion(gameId: string, scriptId: string, scriptVersionId: string): Promise<void>;
+  loadEvents(gameId: string): Promise<GameEvent[]>;
+  /** 某频道的历史，按时间倒序取 `limit + 1` 条用于判断 `hasMore`。 */
+  loadChats(gameId: string, page: ChatPage): Promise<ChatRecord[]>;
+  appendCommand(input: {
+    gameId: string;
+    commandId: string;
+    state: GameTruth;
+    status: GameStatus;
+    events: GameEvent[];
+  }): Promise<{ duplicate: boolean; seq: number }>;
+  getCommand(gameId: string, commandId: string): Promise<{ seq: number; createdAt: number } | null>;
+  deleteCommand(gameId: string, commandId: string): Promise<void>;
+}
+
+export interface ScriptPersistence {
+  ensureBuiltin(definition: ScriptDefinition): Promise<StoredScript>;
+  getVersion(versionId: string): Promise<StoredScript | null>;
+  latestVisible(
+    scriptId: string,
+    userId: string | null,
+    allowShared?: boolean,
+  ): Promise<StoredScript | null>;
+  listVisible(userId: string | null, allowShared?: boolean): Promise<StoredScript[]>;
+  /** 共享/收回（D20）：只影响之后的选用，不回溯修改已锁定版本的对局。 */
+  setVisibility(
+    scriptId: string,
+    ownerUserId: string,
+    visibility: StoredScript['visibility'],
+  ): Promise<void>;
+}

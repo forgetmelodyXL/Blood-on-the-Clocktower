@@ -1,0 +1,71 @@
+# ---------------------------------------------------------------------------
+# web 容器内 nginx：静态资源 + /api、/socket.io 反代
+# 该文件是模板：nginx 官方镜像启动时用 envsubst 渲染，仅替换 ${CSP_IMG_SRC}
+#   （compose 里 NGINX_ENVSUBST_FILTER=^CSP_IMG_SRC$，保证 $host/$uri 等不被替换）
+# 安全响应头放在 server 级；location 内不要再用 add_header（会覆盖 server 级），
+# 缓存策略统一用 expires 表达。
+# ---------------------------------------------------------------------------
+server {
+    listen 8080;
+    server_name _;
+    server_tokens off;
+
+    client_max_body_size 2m;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: ${CSP_IMG_SRC}; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" always;
+    # HSTS 由 1Panel 的 HTTPS 层下发（容器内是明文 HTTP，不在这里加）
+
+    # 健康检查：穿透到 api，供 compose healthcheck 与运维巡检使用
+    location = /healthz {
+        proxy_pass http://api:3000/healthz;
+        access_log off;
+    }
+
+    # 业务接口
+    location /api/ {
+        proxy_pass http://api:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 60s;
+        proxy_read_timeout 60s;
+    }
+
+    # 实时通道：必须显式带 Upgrade/Connection，否则 WebSocket 握手失败
+    location /socket.io/ {
+        proxy_pass http://api:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
+    # 带 hash 的静态资源长缓存
+    location /assets/ {
+        expires 1y;
+        try_files $uri =404;
+    }
+
+    # SPA 回退：index.html 不缓存，发版后客户端立即拿到新版本
+    location / {
+        expires -1;
+        try_files $uri /index.html;
+    }
+}

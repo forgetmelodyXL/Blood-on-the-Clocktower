@@ -1,0 +1,157 @@
+import { useState } from 'react';
+import type { GameView } from '@botc/contracts';
+import { PHASE_LABEL } from '../../lib/copy';
+import { Badge } from '../ui/Badge';
+
+export type ConnectionStatus = 'online' | 'reconnecting' | 'offline';
+
+interface Props {
+  roomCode: string | null;
+  script: GameView['script'] | null;
+  phase: GameView['phase'];
+  connection: ConnectionStatus;
+  view: GameView['me']['view'] | null;
+  seat: number | null;
+  onOpenSettings?: () => void;
+  onLeave?: () => void;
+  onRetry?: () => void;
+}
+
+const CONNECTION_LABEL: Record<ConnectionStatus, string> = {
+  online: '已连接',
+  reconnecting: '重连中',
+  offline: '已断线',
+};
+
+export function TopBar({
+  roomCode,
+  script,
+  phase,
+  connection,
+  seat,
+  onOpenSettings,
+  onLeave,
+  onRetry,
+}: Props) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const close = () => setMenuOpen(false);
+
+  return (
+    <header className="topbar">
+      <div className="brand">
+        <span className="brand-mark">染</span>
+        <span className="brand-name">钟楼谜团</span>
+      </div>
+
+      <div className="topbar-meta">
+        {roomCode ? (
+          <span className="topbar-room">
+            房间码 <strong data-testid="room-code">{roomCode}</strong>
+          </span>
+        ) : null}
+        {script ? (
+          <span className="topbar-script">
+            <strong className="script-name" data-testid="script-name">
+              {script.name}
+            </strong>
+            {script.isCustom ? (
+              <Badge tone="accent" testId="custom-script">
+                自定义
+              </Badge>
+            ) : null}
+            {script.isCustom && script.compositionSource === 'derived' ? (
+              <Badge tone="info" testId="composition-derived">
+                配比由系统推算
+              </Badge>
+            ) : null}
+          </span>
+        ) : null}
+        <Badge tone="accent" testId="phase">
+          {PHASE_LABEL[phase]}
+        </Badge>
+        <button
+          type="button"
+          className={`connection connection-${connection}`}
+          data-testid="connection"
+          onClick={connection === 'online' ? undefined : onRetry}
+          title={connection === 'online' ? '实时连接正常' : '点击立即重试'}
+        >
+          <span className="dot" aria-hidden="true" />
+          {CONNECTION_LABEL[connection]}
+        </button>
+      </div>
+
+      <div className="topbar-actions">
+        {onOpenSettings ? (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            data-testid="open-settings"
+            onClick={onOpenSettings}
+          >
+            设置
+          </button>
+        ) : null}
+        {onLeave ? (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            data-testid="leave-room"
+            onClick={onLeave}
+          >
+            离开
+          </button>
+        ) : null}
+      </div>
+
+      <button
+        type="button"
+        className="btn btn-ghost topbar-menu-btn"
+        data-testid="topbar-menu"
+        aria-expanded={menuOpen}
+        onClick={() => setMenuOpen((open) => !open)}
+      >
+        菜单
+      </button>
+      {menuOpen ? (
+        <div className="topbar-menu" data-testid="topbar-menu-panel" role="menu">
+          <p className="topbar-menu-meta">
+            {CONNECTION_LABEL[connection]}
+            {seat !== null ? ` · ${seat} 号` : ''}
+          </p>
+          {connection !== 'online' && onRetry ? (
+            <button type="button" className="btn btn-ghost" role="menuitem" onClick={onRetry}>
+              立即重连
+            </button>
+          ) : null}
+          {onOpenSettings ? (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              role="menuitem"
+              onClick={() => {
+                close();
+                onOpenSettings();
+              }}
+            >
+              房间设置
+            </button>
+          ) : null}
+          {onLeave ? (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              role="menuitem"
+              onClick={() => {
+                close();
+                onLeave();
+              }}
+            >
+              离开房间
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </header>
+  );
+}

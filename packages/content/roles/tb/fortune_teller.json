@@ -1,0 +1,20 @@
+{
+  "id": "fortune_teller",
+  "nameZh": "占卜师",
+  "nameEn": "Fortune Teller",
+  "team": "townsfolk",
+  "abilityTags": [],
+  "abilityText": "每个夜晚，你要选择两名玩家：你会得知他们之中是否有恶魔。会有一名善良玩家始终被你的能力当作恶魔。",
+  "nightOrder": {
+    "first": 37,
+    "other": 54
+  },
+  "nightPrompt": {
+    "text": "让占卜师选择两名玩家。如果其中有恶魔或“干扰项”，点头示意，否则摇头。",
+    "input": "seats",
+    "optional": false
+  },
+  "reminderTokens": ["干扰项"],
+  "globalTokens": [],
+  "setup": null
+}

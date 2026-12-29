@@ -1,0 +1,20 @@
+{
+  "id": "empath",
+  "nameZh": "共情者",
+  "nameEn": "Empath",
+  "team": "townsfolk",
+  "abilityTags": [],
+  "abilityText": "每个夜晚，你会得知与你邻近的两名存活的玩家中邪恶玩家的数量。",
+  "nightOrder": {
+    "first": 36,
+    "other": 53
+  },
+  "nightPrompt": {
+    "text": "给他展示数字手势来告诉他与他邻近的存活玩家有几人是邪恶的。",
+    "input": "number",
+    "optional": false
+  },
+  "reminderTokens": [],
+  "globalTokens": [],
+  "setup": null
+}

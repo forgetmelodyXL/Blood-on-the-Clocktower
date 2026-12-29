@@ -1,0 +1,13 @@
+{
+  "id": "saint",
+  "nameZh": "圣徒",
+  "nameEn": "Saint",
+  "team": "outsider",
+  "abilityTags": [],
+  "abilityText": "如果你死于处决，你的阵营落败。",
+  "nightOrder": null,
+  "nightPrompt": null,
+  "reminderTokens": [],
+  "globalTokens": [],
+  "setup": null
+}

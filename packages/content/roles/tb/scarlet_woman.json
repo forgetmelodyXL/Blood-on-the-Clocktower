@@ -1,0 +1,20 @@
+{
+  "id": "scarlet_woman",
+  "nameZh": "红唇女郎",
+  "nameEn": "Scarlet Woman",
+  "team": "minion",
+  "abilityTags": [],
+  "abilityText": "如果大于等于五名玩家存活时（旅行者不计算在内）恶魔死亡，你变成那个恶魔。",
+  "nightOrder": {
+    "first": 0,
+    "other": 20
+  },
+  "nightPrompt": {
+    "text": "如果红唇女郎今天变成了小恶魔，对她展示“你是”信息标记，和小恶魔角色标记。",
+    "input": "none",
+    "optional": true
+  },
+  "reminderTokens": [],
+  "globalTokens": ["是恶魔"],
+  "setup": null
+}

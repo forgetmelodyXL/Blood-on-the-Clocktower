@@ -1,0 +1,20 @@
+{
+  "id": "chef",
+  "nameZh": "厨师",
+  "nameEn": "Chef",
+  "team": "townsfolk",
+  "abilityTags": [],
+  "abilityText": "在你的首个夜晚，你会得知场上邻座的邪恶玩家有多少对。",
+  "nightOrder": {
+    "first": 35,
+    "other": 0
+  },
+  "nightPrompt": {
+    "text": "给他展示数字手势来告诉他场上邻座邪恶玩家有多少对。",
+    "input": "number",
+    "optional": false
+  },
+  "reminderTokens": [],
+  "globalTokens": [],
+  "setup": null
+}

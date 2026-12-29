@@ -1,0 +1,244 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { io, type Socket } from 'socket.io-client';
+import { channelIdKey, type ChannelId, type ChatMessage, type CommandType } from '@botc/contracts';
+import type { GameView } from '@botc/contracts';
+import * as api from './api';
+import { Toast } from './components/ui/Toast';
+import type { ConnectionStatus } from './components/shell/TopBar';
+import { textOf } from './lib/errorCodes';
+import { Index } from './pages/Index';
+import { Room } from './pages/Room';
+import { SiteFooter } from './components/shell/SiteFooter';
+
+export default function App() {
+  const [view, setView] = useState<GameView | null>(null);
+  const [gameId, setGameId] = useState<string | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [liveMessages, setLiveMessages] = useState<ChatMessage[]>([]);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [connection, setConnection] = useState<ConnectionStatus>('online');
+  const [retryCount, setRetryCount] = useState(0);
+  const [nextRetryAt, setNextRetryAt] = useState<number | null>(null);
+  const viewRef = useRef<GameView | null>(null);
+  const offsetRef = useRef<number | null>(null);
+  const socketRef = useRef<Socket | null>(null);
+
+  /**
+   * 快照自带 `serverNow`，用差值校准本地时钟；`seq` 单调，迟到的小序号快照直接丢弃。
+   * offset 取历史最小值：迟到快照的 serverNow 偏旧，若直接覆盖会让倒计时/耳语计时回跳。
+   */
+  const applyView = useCallback((next: GameView) => {
+    const current = viewRef.current;
+    if (current && next.gameId === current.gameId && next.seq < current.seq) return;
+    if (!current || next.gameId !== current.gameId) offsetRef.current = null;
+    const candidate = Date.now() - next.serverNow;
+    offsetRef.current =
+      offsetRef.current === null ? candidate : Math.min(offsetRef.current, candidate);
+    viewRef.current = next;
+    setOffset(offsetRef.current);
+    setView(next);
+  }, []);
+
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(null), 6_000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+
+  useEffect(() => {
+    if (!gameId) return;
+    const socket = io({ withCredentials: true });
+    socketRef.current = socket;
+    let attempt = 0;
+
+    socket.on('connect', () => {
+      attempt = 0;
+      setRetryCount(0);
+      setNextRetryAt(null);
+      setConnection('online');
+      socket.emit('game.join', { gameId });
+    });
+    socket.on('disconnect', () => {
+      setConnection('offline');
+    });
+    socket.io.on('reconnect_attempt', (count: number) => {
+      attempt = count;
+      setConnection('reconnecting');
+      setRetryCount(count);
+      setNextRetryAt(Date.now() + Math.min(8_000, 1_000 * 2 ** Math.min(count, 3)));
+    });
+    socket.on('connect_error', () => {
+      setConnection((current) => (current === 'online' ? 'reconnecting' : current));
+      setRetryCount(attempt);
+    });
+    socket.on('view', (next: GameView) => applyView(next));
+    socket.on('presence.changed', ({ seat, connected }: { seat: number; connected: boolean }) => {
+      const current = viewRef.current;
+      if (!current) return;
+      applyView({
+        ...current,
+        seats: current.seats.map((item) => (item.index === seat ? { ...item, connected } : item)),
+      } as GameView);
+    });
+    socket.on('event', (envelope: { type: string; payload: unknown; ts: number }) => {
+      if (envelope.type !== 'ChatMessageSent') return;
+      const payload = envelope.payload as {
+        messageId: string;
+        channel: ChannelId;
+        senderSeat: number | null;
+        text: string;
+        system?: boolean;
+      };
+      setLiveMessages((current) => [
+        ...current.slice(-299),
+        {
+          id: payload.messageId,
+          channel: channelIdKey(payload.channel),
+          senderSeat: payload.senderSeat,
+          text: payload.text,
+          at: envelope.ts,
+          ...(payload.system ? { system: true } : {}),
+        },
+      ]);
+    });
+
+    return () => {
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, [gameId, applyView]);
+
+  useEffect(() => {
+    const offline = () => setConnection('offline');
+    const online = () => {
+      setConnection('reconnecting');
+      setNextRetryAt(Date.now() + 1_000);
+      socketRef.current?.connect();
+    };
+    window.addEventListener('offline', offline);
+    window.addEventListener('online', online);
+    return () => {
+      window.removeEventListener('offline', offline);
+      window.removeEventListener('online', online);
+    };
+  }, []);
+
+  const runCommand = useCallback(
+    async (type: CommandType, payload: unknown = {}) => {
+      if (!gameId) return { ok: false as const, code: 'GAME_NOT_FOUND' };
+      setBusy(true);
+      try {
+        const result = await api.sendCommand(gameId, type, payload);
+        if (result.ok) {
+          applyView(result.view);
+          return { ok: true as const };
+        }
+        setMessage(textOf(result.error));
+        if (
+          result.error.code === 'CONFLICT_REVISION' ||
+          result.error.code === 'PHASE_NOT_ALLOWED'
+        ) {
+          const snapshot = await api.getView(gameId);
+          if (snapshot.ok) applyView(snapshot.view);
+        }
+        return { ok: false as const, code: result.error.code };
+      } finally {
+        setBusy(false);
+      }
+    },
+    [gameId, applyView],
+  );
+
+  const command = useCallback(
+    (type: CommandType, payload?: unknown) => {
+      void runCommand(type, payload);
+    },
+    [runCommand],
+  );
+
+  const sendChat = useCallback(
+    (channel: string, text: string) =>
+      runCommand('chat.send', { channel, text }).then((result) => ({
+        ok: result.ok,
+        code: 'code' in result ? result.code : undefined,
+      })),
+    [runCommand],
+  );
+
+  const exportReview = async (reveal: boolean) => {
+    if (!gameId || !view) return;
+    setBusy(true);
+    try {
+      const response = await fetch(api.reviewPath(gameId, reveal), { credentials: 'include' });
+      const text = await response.text();
+      if (!response.ok) {
+        const body = JSON.parse(text) as { error?: api.ApiError };
+        setMessage(textOf(body.error));
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `botc-review-${view.roomCode}${reveal ? '-reveal' : ''}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const switchScript = (scriptId: string) => {
+    if (!gameId) return;
+    void (async () => {
+      const result = await api.switchScript(gameId, scriptId);
+      if (result.ok) applyView(result.view);
+      else setMessage(textOf(result.error));
+    })();
+  };
+
+  const enter = (id: string, next: GameView) => {
+    setLiveMessages([]);
+    setGameId(id);
+    applyView(next);
+  };
+
+  const leave = () => {
+    setView(null);
+    viewRef.current = null;
+    setGameId(null);
+    setLiveMessages([]);
+    history.replaceState(null, '', '/');
+  };
+
+  return (
+    <div className={`app-root ${view ? 'is-room' : 'is-page'}`}>
+      <div className="app-content">
+        {view ? (
+          <Room
+            view={view}
+            busy={busy}
+            offline={connection !== 'online'}
+            offset={offset}
+            liveMessages={liveMessages}
+            connection={connection}
+            retryCount={retryCount}
+            nextRetryAt={nextRetryAt}
+            onRetry={() => {
+              socketRef.current?.connect();
+            }}
+            onLeave={leave}
+            onCommand={command}
+            onSend={sendChat}
+            onExport={(reveal) => void exportReview(reveal)}
+            onSwitchScript={switchScript}
+          />
+        ) : (
+          <Index onEnter={enter} />
+        )}
+      </div>
+      <SiteFooter />
+      {message ? <Toast message={message} onClose={() => setMessage(null)} /> : null}
+    </div>
+  );
+}

@@ -1,0 +1,19 @@
+{
+  "id": "baron",
+  "nameZh": "男爵",
+  "nameEn": "Baron",
+  "team": "minion",
+  "abilityTags": [],
+  "abilityText": "会有额外的外来者在场。[+2 外来者]",
+  "nightOrder": null,
+  "nightPrompt": null,
+  "reminderTokens": [],
+  "globalTokens": [],
+  "setup": {
+    "delta": {
+      "townsfolk": -2,
+      "outsider": 2
+    },
+    "note": "本局额外增加两名外来者，镇民减少两名。"
+  }
+}

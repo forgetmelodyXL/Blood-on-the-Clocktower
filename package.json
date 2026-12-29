@@ -1,0 +1,49 @@
+{
+  "name": "botc",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.12.4",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node infra/scripts/dev.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "test:engine": "pnpm --filter @botc/engine test:unit",
+    "test:projection": "pnpm --filter @botc/engine test:projection",
+    "lint:content": "pnpm --filter @botc/content lint:content",
+    "test:content": "pnpm --filter @botc/content test",
+    "test:api": "pnpm --filter @botc/api test",
+    "db:migrate": "pnpm --filter @botc/api db:migrate",
+    "test": "pnpm run test:engine && pnpm run test:projection && pnpm run test:content && pnpm run lint:content && pnpm run test:api",
+    "build": "pnpm --filter @botc/web build && pnpm --filter @botc/api build",
+    "e2e:smoke": "pnpm --filter @botc/e2e test",
+    "e2e:serve": "pnpm --filter @botc/api build && pnpm --filter @botc/web build && concurrently -k -n api,web -c cyan,magenta \"pnpm --filter @botc/api start\" \"pnpm --filter @botc/web preview\"",
+    "dev:db": "node infra/scripts/dev-db.mjs",
+    "loadtest": "node infra/scripts/loadtest.mjs",
+    "test:auth": "pnpm --filter @botc/api test:auth"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.30.0",
+    "@types/node": "^22.20.8",
+    "@vitest/coverage-v8": "^3.2.4",
+    "concurrently": "^9.1.2",
+    "eslint": "^9.30.0",
+    "eslint-config-prettier": "^10.1.5",
+    "extract-zip": "^2.0.1",
+    "prettier": "^3.6.2",
+    "tsup": "^8.5.0",
+    "tsx": "^4.20.3",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.35.1"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "@embedded-postgres/linux-x64"
+    ]
+  },
+  "type": "module"
+}

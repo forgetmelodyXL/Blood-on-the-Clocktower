@@ -1,0 +1,23 @@
+# 构建上下文瘦身 + 防止密钥/本地状态进镜像
+.git
+.gitignore
+.gitattributes
+.github
+node_modules
+**/node_modules
+**/dist
+**/.turbo
+**/coverage
+**/playwright-report
+**/test-results
+.env
+.env.*
+!.env.example
+!.env.development.example
+.dev
+*.log
+infra/backup
+infra/scripts
+/tmp
+**/.DS_Store
+**/Thumbs.db

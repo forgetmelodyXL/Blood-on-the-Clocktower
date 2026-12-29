@@ -1,0 +1,71 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BOTC Role Definition",
+  "type": "object",
+  "required": ["id", "nameZh", "nameEn", "team", "abilityText", "nightOrder", "nightPrompt"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "extRoleId": { "type": "string", "minLength": 1 },
+    "nameZh": { "type": "string", "minLength": 1 },
+    "nameEn": { "type": "string" },
+    "team": {
+      "enum": ["townsfolk", "outsider", "minion", "demon", "traveler", "fabled"]
+    },
+    "abilityText": { "type": "string", "minLength": 1 },
+    "abilityTags": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "nightOrder": {
+      "type": ["object", "null"],
+      "required": ["first", "other"],
+      "additionalProperties": false,
+      "properties": {
+        "first": { "type": "integer", "minimum": 0 },
+        "other": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "nightPrompt": {
+      "type": ["object", "null"],
+      "required": ["text", "input", "optional"],
+      "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string", "minLength": 1 },
+        "input": { "enum": ["seat", "seats", "role", "number", "none"] },
+        "optional": { "type": "boolean" }
+      }
+    },
+    "reminderTokens": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "globalTokens": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "setup": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "delta": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "townsfolk": { "type": "integer" },
+            "outsider": { "type": "integer" },
+            "minion": { "type": "integer" },
+            "demon": { "type": "integer" },
+            "travelers": { "type": "integer" }
+          }
+        },
+        "note": { "type": "string", "minLength": 1 }
+      }
+    },
+    "flavorText": { "type": "string" },
+    "imageUrl": { "type": "string", "format": "uri" },
+    "sourceEdition": { "type": "string", "minLength": 1 },
+    "needsTranslation": { "type": "boolean" },
+    "needsSetupRule": { "type": "boolean" }
+  }
+}

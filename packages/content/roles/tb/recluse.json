@@ -1,0 +1,13 @@
+{
+  "id": "recluse",
+  "nameZh": "陌客",
+  "nameEn": "Recluse",
+  "team": "outsider",
+  "abilityTags": [],
+  "abilityText": "你可能会被当作邪恶阵营、爪牙角色或恶魔角色，即使你已死亡。",
+  "nightOrder": null,
+  "nightPrompt": null,
+  "reminderTokens": [],
+  "globalTokens": [],
+  "setup": null
+}

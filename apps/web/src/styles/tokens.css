@@ -1,0 +1,250 @@
+/**
+ * 染·钟楼谜团 网页版 —— 基础设计 token（R1）
+ * v1.0 / 2026-12-29 / 交付给 apps/web/src/styles/tokens.css
+ *
+ * 约定：
+ * 1. 组件只消费变量，不写死颜色 / 尺寸 / 断点。
+ * 2. 命名：--{类别}-{语义}-{强度}。语义层（--color-*、--text-*、--bg-*）优先于原始色阶（--neutral-*）。
+ * 3. 断点值与方案 §2.14 一致：base <640 / md ≥640 / lg ≥1024 / xl ≥1280。
+ * 4. Tailwind 需覆盖默认 screens（见文末注释），否则 md/lg 口径与方案不一致。
+ */
+
+:root {
+  /* ========== 原始色阶（仅此处出现十六进制） ========== */
+  --neutral-1000: #07090c;
+  --neutral-950: #0b0e12;
+  --neutral-900: #0f1318;
+  --neutral-850: #141a21;
+  --neutral-800: #1a212a;
+  --neutral-700: #232c37;
+  --neutral-600: #303b49;
+  --neutral-500: #475466;
+  --neutral-400: #6b7889;
+  --neutral-300: #96a1b0;
+  --neutral-200: #c3cad4;
+  --neutral-100: #e6e9ee;
+  --neutral-0: #ffffff;
+
+  --brass-700: #6d5222;
+  --brass-600: #8a6a2f;
+  --brass-500: #b08a3e;
+  --brass-400: #c8a45c;
+  --brass-300: #dfc186;
+
+  --green-500: #4f9e6e;
+  --amber-500: #d9a441;
+  --red-500: #c4544c;
+  --blue-500: #5b87c7;
+
+  /* 阵营（与 packages/content Team 一一对应） */
+  --team-townsfolk: #4c8fd1;
+  --team-outsider: #63b3a6;
+  --team-minion: #c97a3d;
+  --team-demon: #b3453f;
+  --team-traveler: #8b7bc7;
+  --team-fabled: #c8a45c;
+
+  /* ========== 语义色：表面 ========== */
+  --bg-base: var(--neutral-900);        /* 页面底 */
+  --bg-shell: var(--neutral-950);       /* 外框 / 顶栏 */
+  --bg-raised: var(--neutral-850);      /* 卡片 */
+  --bg-overlay: var(--neutral-800);     /* 抽屉 / 弹窗 / 悬浮 */
+  --bg-inset: var(--neutral-1000);      /* 输入框 / 计票槽 */
+  --bg-hover: rgb(255 255 255 / 4%);
+  --bg-active: rgb(255 255 255 / 8%);
+  --bg-scrim: rgb(4 6 9 / 72%);         /* 遮罩 */
+  --bg-skeleton: rgb(255 255 255 / 6%);
+
+  /* ========== 语义色：文字 ========== */
+  --text-primary: var(--neutral-100);
+  --text-secondary: var(--neutral-300); /* 次要说明，AA */
+  --text-tertiary: var(--neutral-400);  /* 仅时间戳等非关键元信息 */
+  --text-disabled: var(--neutral-500);
+  --text-inverse: var(--neutral-950);
+  --text-link: var(--brass-300);
+
+  /* ========== 语义色：描边 ========== */
+  --border-subtle: var(--neutral-700);
+  --border-default: var(--neutral-600);
+  --border-strong: var(--neutral-500);
+  --border-focus: var(--brass-300);
+  --border-danger: var(--red-500);
+
+  /* ========== 语义色：品牌与状态 ========== */
+  --accent: var(--brass-400);
+  --accent-strong: var(--brass-300);
+  --accent-muted: var(--brass-600);
+  --on-accent: #14100a;
+
+  --state-success: var(--green-500);
+  --state-warning: var(--amber-500);
+  --state-danger: var(--red-500);
+  --state-info: var(--blue-500);
+  --state-dead: var(--neutral-500);
+
+  /* ========== 语义色：频道（ChannelPlan 派生，UI 只按 channel.kind 取色） ========== */
+  --channel-public: var(--neutral-400);
+  --channel-announce: var(--brass-400);
+  --channel-st: #8e7bc0;
+  --channel-whisper: #4c8a9e;
+  --channel-evil: #a85c52;
+  --channel-spectator: var(--neutral-500);
+
+  /* ========== 排版 ========== */
+  /* 不使用外链字体：避免第三方请求与首屏阻塞（与 D21 外链策略一致） */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --font-display: "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+
+  --text-2xs: 11px;   /* 座位号、角标 */
+  --text-xs: 12px;    /* 元信息、标签 */
+  --text-sm: 13px;    /* 次要正文、表格 */
+  --text-md: 14px;    /* 正文 / 聊天 */
+  --text-lg: 16px;    /* 区块标题 */
+  --text-xl: 18px;    /* 面板标题 */
+  --text-2xl: 22px;   /* 页面标题 */
+  --text-3xl: 28px;   /* 数字强调（票数） */
+  --text-4xl: 36px;   /* 空态大标题 */
+
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.65;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  --tracking-caps: 0.08em; /* 小号全大写标签 */
+
+  /* ========== 间距（4 基数） ========== */
+  --space-0: 0;
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 20px;
+  --space-8: 24px;
+  --space-9: 32px;
+  --space-10: 40px;
+  --space-11: 48px;
+  --space-12: 64px;
+
+  /* ========== 圆角 ========== */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-full: 999px;
+
+  /* ========== 描边宽度 ========== */
+  --stroke-hairline: 1px;
+  --stroke-emphasis: 2px;
+  --stroke-focus: 2px;
+
+  /* ========== 阴影 ========== */
+  --shadow-raised: 0 1px 2px rgb(0 0 0 / 40%);
+  --shadow-overlay: 0 12px 32px rgb(0 0 0 / 48%);
+  --shadow-popover: 0 8px 24px rgb(0 0 0 / 40%);
+
+  /* ========== 动效 ========== */
+  --duration-instant: 80ms;
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 240ms;
+  --duration-toast: 6000ms; /* 仅 toast 停留，非动画 */
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  /* ========== 层级 ========== */
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-dropdown: 100;
+  --z-drawer: 200;
+  --z-modal: 300;
+  --z-banner: 350; /* 断线横幅必须盖过抽屉，低于 modal */
+  --z-toast: 400;
+
+  /* ========== 布局尺寸 ========== */
+  --topbar-h: 56px;
+  --phasebar-h: 40px;
+  --rail-left-w: 300px;   /* 房内左栏：魔典 / 座位 */
+  --rail-right-w: 340px;  /* 房内右栏：控制台 / 行动区 */
+  --chat-min-w: 420px;
+  --content-max-w: 1440px;
+  --lobby-max-w: 1200px;
+  --drawer-w: 420px;
+  --input-min-h: 40px;
+  --button-h: 40px;
+  --button-h-sm: 32px;
+  --touch-target: 44px;   /* 触控下限，R1.5 生效 */
+
+  /* ========== 魔典（受容器查询驱动，见 §2.14） ========== */
+  --seat-size: 72px;      /* xl 默认：桌面 */
+  --seat-gap: 12px;
+  --ring-radius: 208px;   /* 由座位数与 --seat-size 计算后由 JS/内联变量覆盖 */
+  --seat-label-h: 16px;
+  --token-size: 18px;
+  --density: normal;      /* compact | normal | full，座位卡变体 */
+
+  /* ========== 断点数值（供 JS / 文档引用；CSS 媒体查询请直接用字面量） ========== */
+  --bp-md: 640px;
+  --bp-lg: 1024px;
+  --bp-xl: 1280px;
+  --container-grimoire-sm: 560px;
+  --container-grimoire-lg: 760px;
+}
+
+/* 断点密度：座位卡尺寸与栏宽随视口收窄（R1 桌面为主，R1.5 复用同一套） */
+@media (max-width: 1279px) {
+  :root {
+    --seat-size: 64px;
+    --rail-left-w: 272px;
+    --rail-right-w: 320px;
+  }
+}
+
+@media (max-width: 1023px) {
+  :root {
+    --seat-size: 56px;
+    --topbar-h: 52px;
+    --rail-left-w: 240px;
+    --rail-right-w: 288px;
+    --chat-min-w: 320px;
+  }
+}
+
+@media (max-width: 639px) {
+  :root {
+    --seat-size: 44px;
+    --topbar-h: 48px;
+    --rail-left-w: 100%;
+    --rail-right-w: 100%;
+    --chat-min-w: 0px;
+    --drawer-w: 100%;
+    --button-h: 44px; /* 触控 */
+  }
+}
+
+/* 用户在系统层关闭动效时，全部动画归零（仅保留状态变化） */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-instant: 0ms;
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+    --duration-slow: 0ms;
+  }
+}
+
+/**
+ * Tailwind 配置需覆盖（apps/web/tailwind.config.ts）：
+ *   theme: {
+ *     screens: { base: '0px', md: '640px', lg: '1024px', xl: '1280px' },
+ *     extend: { colors: { ...映射上面的语义变量 }, borderRadius, spacing, fontFamily }
+ *   }
+ * 说明：方案 §2.14 的 sm 是"<640 手机竖屏"（即 base），不要再用 Tailwind 默认的 sm:640 + md:768，
+ *       否则 md 档会与方案的 640–1023 不一致。
+ */

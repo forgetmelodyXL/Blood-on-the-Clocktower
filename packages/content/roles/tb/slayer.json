@@ -1,0 +1,13 @@
+{
+  "id": "slayer",
+  "nameZh": "猎手",
+  "nameEn": "Slayer",
+  "team": "townsfolk",
+  "abilityTags": [],
+  "abilityText": "每局游戏限一次，你可以在白天时公开选择一名玩家：如果他是恶魔，他死亡。",
+  "nightOrder": null,
+  "nightPrompt": null,
+  "reminderTokens": ["失去能力"],
+  "globalTokens": [],
+  "setup": null
+}

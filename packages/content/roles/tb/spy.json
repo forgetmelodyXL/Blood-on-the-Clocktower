@@ -1,0 +1,20 @@
+{
+  "id": "spy",
+  "nameZh": "间谍",
+  "nameEn": "Spy",
+  "team": "minion",
+  "abilityTags": [],
+  "abilityText": "每个夜晚，你能查看魔典。你可能会被当作善良阵营、镇民角色或外来者角色，即使你已死亡。",
+  "nightOrder": {
+    "first": 48,
+    "other": 68
+  },
+  "nightPrompt": {
+    "text": "将魔典展示给间谍，他想看多久就看多久。",
+    "input": "none",
+    "optional": false
+  },
+  "reminderTokens": [],
+  "globalTokens": [],
+  "setup": null
+}

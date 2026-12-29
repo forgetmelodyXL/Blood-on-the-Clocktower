@@ -1,0 +1,278 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`事件越权基线（全部事件类型） > 每种事件的载荷键集合基线 1`] = `
+{
+  "ChatMessageSent": {
+    "keys": [
+      "channel",
+      ".channel.id",
+      ".channel.id",
+      ".channel.kind",
+      ".channel.kind",
+      "messageId",
+      ".messageId",
+      "senderSeat",
+      ".senderSeat",
+      "text",
+      ".text",
+    ],
+    "visibility": "public",
+  },
+  "ExecutionResolved": {
+    "keys": [
+      "day",
+      ".day",
+      "reason",
+      ".reason",
+      "seat",
+      ".seat",
+    ],
+    "visibility": "public",
+  },
+  "GameCreated": {
+    "keys": [
+      "gameId",
+      ".gameId",
+      "roomCode",
+      ".roomCode",
+      "scriptId",
+      ".scriptId",
+      "settings",
+      ".settings.playerWhisperEnabled",
+      ".settings.playerWhisperEnabled",
+      ".settings.publicChatLockedAtNight",
+      ".settings.publicChatLockedAtNight",
+      ".settings.whisperVisibility",
+      ".settings.whisperVisibility",
+    ],
+    "visibility": "public",
+  },
+  "GameEnded": {
+    "keys": [
+      "winner",
+      ".winner.reason",
+      ".winner.reason",
+      ".winner.team",
+      ".winner.team",
+    ],
+    "visibility": "public",
+  },
+  "NightQueueBuilt": {
+    "keys": [
+      "steps",
+      ".steps[0].id",
+      ".steps[0].id",
+      ".steps[0].night",
+      ".steps[0].night",
+      ".steps[0].prompt",
+      ".steps[0].prompt",
+      ".steps[0].roleId",
+      ".steps[0].roleId",
+      ".steps[0].seatIndex",
+      ".steps[0].seatIndex",
+      ".steps[0].status",
+      ".steps[0].status",
+    ],
+    "visibility": "st",
+  },
+  "NightStepResolved": {
+    "keys": [
+      "note",
+      ".note",
+      "roleId",
+      ".roleId",
+      "seatIndex",
+      ".seatIndex",
+      "stepId",
+      ".stepId",
+    ],
+    "visibility": "st",
+  },
+  "NominationMade": {
+    "keys": [
+      "kind",
+      ".kind",
+      "nominationId",
+      ".nominationId",
+      "nominatorSeat",
+      ".nominatorSeat",
+      "nomineeSeat",
+      ".nomineeSeat",
+    ],
+    "visibility": "public",
+  },
+  "NominationResolved": {
+    "keys": [
+      "forCount",
+      ".forCount",
+      "nominationId",
+      ".nominationId",
+      "result",
+      ".result",
+      "threshold",
+      ".threshold",
+    ],
+    "visibility": "public",
+  },
+  "PhaseChanged": {
+    "keys": [
+      "day",
+      ".day",
+      "phase",
+      ".phase",
+    ],
+    "visibility": "public",
+  },
+  "RoleAcked": {
+    "keys": [
+      "seat",
+      ".seat",
+    ],
+    "visibility": "public",
+  },
+  "RoleAssigned": {
+    "keys": [
+      "alignment",
+      ".alignment",
+      "seat",
+      ".seat",
+      "shownRoleId",
+      ".shownRoleId",
+      "trueRoleId",
+      ".trueRoleId",
+    ],
+    "visibility": "st",
+  },
+  "RolesDealt": {
+    "keys": [
+      "count",
+      ".count",
+    ],
+    "visibility": "public",
+  },
+  "SeatDied": {
+    "keys": [
+      "cause",
+      ".cause",
+      "seat",
+      ".seat",
+    ],
+    "visibility": "public",
+  },
+  "SeatLeft": {
+    "keys": [
+      "seat",
+      ".seat",
+    ],
+    "visibility": "public",
+  },
+  "SeatTaken": {
+    "keys": [
+      "nickname",
+      ".nickname",
+      "seat",
+      ".seat",
+    ],
+    "visibility": "public",
+  },
+  "SettingsUpdated": {
+    "keys": [
+      "settings",
+      ".settings.playerWhisperEnabled",
+      ".settings.playerWhisperEnabled",
+      ".settings.publicChatLockedAtNight",
+      ".settings.publicChatLockedAtNight",
+      ".settings.whisperVisibility",
+      ".settings.whisperVisibility",
+    ],
+    "visibility": "public",
+  },
+  "TimerCleared": {
+    "keys": [
+      "reason",
+      ".reason",
+    ],
+    "visibility": "public",
+  },
+  "TimerSet": {
+    "keys": [
+      "endsAt",
+      ".endsAt",
+      "kind",
+      ".kind",
+    ],
+    "visibility": "public",
+  },
+  "TokenAdded": {
+    "keys": [
+      "seat",
+      ".seat",
+      "token",
+      ".token.expiresAt",
+      ".token.expiresAt",
+      ".token.kind",
+      ".token.kind",
+      ".token.sourceSeat",
+      ".token.sourceSeat",
+    ],
+    "visibility": "st",
+  },
+  "VoteCast": {
+    "keys": [
+      "kind",
+      ".kind",
+      "nominationId",
+      ".nominationId",
+      "seat",
+      ".seat",
+    ],
+    "visibility": "public",
+  },
+  "WhisperClosed": {
+    "keys": [
+      "a",
+      ".a",
+      "b",
+      ".b",
+      "closedBy",
+      ".closedBy",
+      "closedSeat",
+      ".closedSeat",
+      "whisperId",
+      ".whisperId",
+    ],
+    "visibility": "public",
+  },
+  "WhisperDeclined": {
+    "keys": [
+      "fromSeat",
+      ".fromSeat",
+      "inviteId",
+      ".inviteId",
+    ],
+    "visibility": "seat:2",
+  },
+  "WhisperInvited": {
+    "keys": [
+      "fromSeat",
+      ".fromSeat",
+      "inviteId",
+      ".inviteId",
+      "toSeat",
+      ".toSeat",
+    ],
+    "visibility": "seat:2",
+  },
+  "WhisperOpened": {
+    "keys": [
+      "a",
+      ".a",
+      "b",
+      ".b",
+      "whisperId",
+      ".whisperId",
+    ],
+    "visibility": "public",
+  },
+}
+`;

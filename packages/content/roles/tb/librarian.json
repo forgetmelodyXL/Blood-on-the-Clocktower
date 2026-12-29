@@ -1,0 +1,20 @@
+{
+  "id": "librarian",
+  "nameZh": "图书管理员",
+  "nameEn": "Librarian",
+  "team": "townsfolk",
+  "abilityTags": [],
+  "abilityText": "在你的首个夜晚，你会得知两名玩家和一个外来者角色：这两名玩家之一是该角色（或者你会得知没有外来者在场）。",
+  "nightOrder": {
+    "first": 33,
+    "other": 0
+  },
+  "nightPrompt": {
+    "text": "展示那个外来者角色标记。指向被你标记“外来者”和“错误”的两名玩家。",
+    "input": "none",
+    "optional": false
+  },
+  "reminderTokens": ["外来者", "错误"],
+  "globalTokens": [],
+  "setup": null
+}

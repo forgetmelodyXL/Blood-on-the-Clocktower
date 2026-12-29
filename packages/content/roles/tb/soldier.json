@@ -1,0 +1,13 @@
+{
+  "id": "soldier",
+  "nameZh": "士兵",
+  "nameEn": "Soldier",
+  "team": "townsfolk",
+  "abilityTags": [],
+  "abilityText": "恶魔的负面能力对你无效。",
+  "nightOrder": null,
+  "nightPrompt": null,
+  "reminderTokens": [],
+  "globalTokens": [],
+  "setup": null
+}

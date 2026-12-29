@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BOTC Script Definition",
+  "description": "内置剧本与 JSON 导入产物共用；导入适配器只做字段映射，不引入第二套结构。",
+  "type": "object",
+  "required": ["id", "name", "version", "source", "roles", "setupRatios"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "version": { "type": "integer", "minimum": 1 },
+    "source": { "enum": ["builtin", "imported"] },
+    "description": { "type": "string" },
+    "intro": { "type": "string" },
+    "logoUrl": { "type": "string", "format": "uri" },
+    "roles": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 200,
+      "items": { "$ref": "role.schema.json" }
+    },
+    "setupRatios": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 11,
+      "items": {
+        "type": "object",
+        "required": ["players", "townsfolk", "outsider", "minion", "demon"],
+        "additionalProperties": false,
+        "properties": {
+          "players": { "type": "integer", "minimum": 5, "maximum": 15 },
+          "townsfolk": { "type": "integer", "minimum": 0 },
+          "outsider": { "type": "integer", "minimum": 0 },
+          "minion": { "type": "integer", "minimum": 0 },
+          "demon": { "type": "integer", "minimum": 0 },
+          "travelers": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

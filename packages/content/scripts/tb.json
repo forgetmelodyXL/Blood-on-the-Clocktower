@@ -1,0 +1,121 @@
+{
+  "id": "tb",
+  "name": "暗流涌动",
+  "version": 3,
+  "source": "builtin",
+  "description": "入门剧本：22 个角色，适合 5~15 人。",
+  "roleIds": [
+    "washerwoman",
+    "librarian",
+    "investigator",
+    "chef",
+    "empath",
+    "fortune_teller",
+    "undertaker",
+    "monk",
+    "ravenkeeper",
+    "virgin",
+    "slayer",
+    "soldier",
+    "mayor",
+    "butler",
+    "drunk",
+    "recluse",
+    "saint",
+    "poisoner",
+    "spy",
+    "scarlet_woman",
+    "baron",
+    "imp"
+  ],
+  "setupRatios": [
+    {
+      "players": 5,
+      "townsfolk": 3,
+      "outsider": 0,
+      "minion": 1,
+      "demon": 1,
+      "travelers": 0
+    },
+    {
+      "players": 6,
+      "townsfolk": 3,
+      "outsider": 1,
+      "minion": 1,
+      "demon": 1,
+      "travelers": 0
+    },
+    {
+      "players": 7,
+      "townsfolk": 5,
+      "outsider": 0,
+      "minion": 1,
+      "demon": 1,
+      "travelers": 0
+    },
+    {
+      "players": 8,
+      "townsfolk": 5,
+      "outsider": 1,
+      "minion": 1,
+      "demon": 1,
+      "travelers": 0
+    },
+    {
+      "players": 9,
+      "townsfolk": 5,
+      "outsider": 2,
+      "minion": 1,
+      "demon": 1,
+      "travelers": 0
+    },
+    {
+      "players": 10,
+      "townsfolk": 7,
+      "outsider": 0,
+      "minion": 2,
+      "demon": 1,
+      "travelers": 0
+    },
+    {
+      "players": 11,
+      "townsfolk": 7,
+      "outsider": 1,
+      "minion": 2,
+      "demon": 1,
+      "travelers": 0
+    },
+    {
+      "players": 12,
+      "townsfolk": 7,
+      "outsider": 2,
+      "minion": 2,
+      "demon": 1,
+      "travelers": 0
+    },
+    {
+      "players": 13,
+      "townsfolk": 9,
+      "outsider": 0,
+      "minion": 3,
+      "demon": 1,
+      "travelers": 0
+    },
+    {
+      "players": 14,
+      "townsfolk": 9,
+      "outsider": 1,
+      "minion": 3,
+      "demon": 1,
+      "travelers": 0
+    },
+    {
+      "players": 15,
+      "townsfolk": 9,
+      "outsider": 2,
+      "minion": 3,
+      "demon": 1,
+      "travelers": 0
+    }
+  ]
+}

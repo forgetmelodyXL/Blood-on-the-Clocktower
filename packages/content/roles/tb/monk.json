@@ -1,0 +1,20 @@
+{
+  "id": "monk",
+  "nameZh": "僧侣",
+  "nameEn": "Monk",
+  "team": "townsfolk",
+  "abilityTags": [],
+  "abilityText": "每个夜晚*，你要选择除你以外的一名玩家：当晚恶魔的负面能力对他无效。",
+  "nightOrder": {
+    "first": 0,
+    "other": 13
+  },
+  "nightPrompt": {
+    "text": "让僧侣选择除自己外的一名玩家。标记那名玩家被保护。",
+    "input": "seat",
+    "optional": false
+  },
+  "reminderTokens": ["保护"],
+  "globalTokens": [],
+  "setup": null
+}

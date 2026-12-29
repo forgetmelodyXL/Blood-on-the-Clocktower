@@ -1,0 +1,13 @@
+{
+  "id": "virgin",
+  "nameZh": "贞洁者",
+  "nameEn": "Virgin",
+  "team": "townsfolk",
+  "abilityTags": [],
+  "abilityText": "当你首次被提名时，如果提名你的玩家是镇民，他立刻被处决。",
+  "nightOrder": null,
+  "nightPrompt": null,
+  "reminderTokens": ["失去能力"],
+  "globalTokens": [],
+  "setup": null
+}

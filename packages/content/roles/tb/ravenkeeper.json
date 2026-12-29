@@ -1,0 +1,20 @@
+{
+  "id": "ravenkeeper",
+  "nameZh": "守鸦人",
+  "nameEn": "Ravenkeeper",
+  "team": "townsfolk",
+  "abilityTags": [],
+  "abilityText": "如果你在夜晚死亡，你会被唤醒，然后你要选择一名玩家：你会得知他的角色。",
+  "nightOrder": {
+    "first": 0,
+    "other": 42
+  },
+  "nightPrompt": {
+    "text": "如果守鸦人今晚死亡，唤醒他并让他选择一名玩家。对他展示那名玩家的角色标记。",
+    "input": "seat",
+    "optional": true
+  },
+  "reminderTokens": [],
+  "globalTokens": [],
+  "setup": null
+}

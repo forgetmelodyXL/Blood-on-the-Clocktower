@@ -1,0 +1,20 @@
+{
+  "id": "poisoner",
+  "nameZh": "投毒者",
+  "nameEn": "Poisoner",
+  "team": "minion",
+  "abilityTags": [],
+  "abilityText": "每个夜晚，你要选择一名玩家：他在当晚和明天白天中毒。",
+  "nightOrder": {
+    "first": 17,
+    "other": 8
+  },
+  "nightPrompt": {
+    "text": "让投毒者选择一名玩家。标记那名玩家中毒。",
+    "input": "seat",
+    "optional": false
+  },
+  "reminderTokens": ["中毒"],
+  "globalTokens": [],
+  "setup": null
+}

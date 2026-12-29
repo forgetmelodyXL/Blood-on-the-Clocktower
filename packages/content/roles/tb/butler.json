@@ -1,0 +1,20 @@
+{
+  "id": "butler",
+  "nameZh": "管家",
+  "nameEn": "Butler",
+  "team": "outsider",
+  "abilityTags": [],
+  "abilityText": "每个夜晚，你要选择除你以外的一名玩家：明天白天，只有他投票时你才能投票。",
+  "nightOrder": {
+    "first": 38,
+    "other": 55
+  },
+  "nightPrompt": {
+    "text": "让管家选择一名玩家。标记那名玩家为他的主人。",
+    "input": "seat",
+    "optional": false
+  },
+  "reminderTokens": ["主人"],
+  "globalTokens": [],
+  "setup": null
+}

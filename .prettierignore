@@ -1,0 +1,4 @@
+# 真实官方剧本原件按字节保留（回归 fixture），不参与格式化。
+packages/content/tests/fixtures/dark-tide.json
+# 设计交付的 tokens.css 原样落地，不做格式化（否则与设计源不一致）。
+apps/web/src/styles/tokens.css
