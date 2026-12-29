@@ -169,6 +169,12 @@ export function LobbyRoom({
                       ? '测试房间已满足最低人数。'
                       : '人数已满足，可以发牌。'}
                 </p>
+                {view.room.isTest ? null : (
+                  <p className="panel-hint" data-testid="bot-hint">
+                    正式房间不能补机器人：建房时勾选「测试房间」，并确认服务端
+                    ENABLE_TEST_BOTS=true。
+                  </p>
+                )}
                 <p className="panel-hint">发牌后剧本与设置锁定，玩家按座位就座。</p>
               </section>
             ) : (

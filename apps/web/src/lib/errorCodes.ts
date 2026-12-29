@@ -30,7 +30,7 @@ export const ERROR_TEXT: Record<ErrorCode, string> = {
   USERNAME_TAKEN: '该登录名已被占用',
   WEAK_PASSWORD: '密码强度不足（至少 10 位）',
   RECOVERY_CODE_INVALID: '恢复码不正确',
-  BOTS_DISABLED: '测试机器人未开启',
+  BOTS_DISABLED: '服务端未开启测试机器人（需 ENABLE_TEST_BOTS=true）',
   NOT_TEST_GAME: '不是测试房间',
 };
 

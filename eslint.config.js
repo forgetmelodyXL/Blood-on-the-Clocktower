@@ -24,6 +24,7 @@ export default tseslint.config(
         clearInterval: 'readonly',
         performance: 'readonly',
         Buffer: 'readonly',
+        AbortController: 'readonly',
       },
     },
   },
