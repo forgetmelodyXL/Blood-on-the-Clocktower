@@ -104,7 +104,7 @@ docker compose -f infra/compose.yml --env-file .env up -d api web
 | 决策                                      | 理由                                                                         |
 | ----------------------------------------- | ---------------------------------------------------------------------------- |
 | 入口只留 web 容器一个 loopback 端口       | 面板侧只需一条反代规则；静态与接口同源，无 CORS/多入口                       |
-| web 容器内用 nginx 做静态 + 反代          | 不引入 Caddy、不占 80/443；SPA 回退与 WebSocket 头写在同一份模板里           |
+| web 容器内用 nginx 做静态 + 反代          | 不占 80/443；SPA 回退与 WebSocket 头写在同一份模板里                         |
 | api 不发布任何宿主机端口                  | 只被同网络 web 访问；排障用 `compose exec`                                   |
 | 前端产物打进 web 镜像                     | 镜像即产物，前后端同 tag 发布与回滚，避免手工放文件造成漂移                  |
 | 无 `backup` 容器                          | 备份走宿主机 cron + `compose exec`，落盘 `/srv/botc/backup` 便于面板异地拷贝 |
