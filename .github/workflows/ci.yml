@@ -131,6 +131,14 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/botc
+      # e2e 用「测试房间（可补机器人）」替代正式房间的 5 人门槛：
+      # api 只在 ENABLE_TEST_BOTS=true 时下发 config.testBots=true 并接受 isTest 建房，
+      # 否则勾选框置灰，getByTestId('test-room').check() 会一直等到用例超时。
+      ENABLE_TEST_BOTS: 'true'
+      # 注册限流默认 5 次/小时/IP（生产默认值不动，只放宽 CI）：
+      # 全量用例本身要 4 次注册，失败重试（retries=1）会打满额度，
+      # 后续用例就变成 429「未登录」，把真实失败原因盖掉。
+      AUTH_REGISTER_RATE_LIMIT: '20'
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -142,11 +150,12 @@ jobs:
       - run: pnpm build
       - run: pnpm --filter @botc/e2e exec playwright install --with-deps chromium
       - run: pnpm e2e:smoke
+      # reporter 只有 list，不会生成 playwright-report；失败现场在 test-results（含 trace）。
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
-          path: e2e/playwright-report
+          name: playwright-results
+          path: e2e/test-results
           retention-days: 3
 
   image-build:
