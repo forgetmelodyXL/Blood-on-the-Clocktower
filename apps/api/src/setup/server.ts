@@ -1,0 +1,403 @@
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { ERROR_STATUS } from '@botc/contracts';
+import { FixedWindowLimiter } from '../auth/rate';
+import { normalizeEmail } from '../auth/email';
+import { hashPassword, validatePassword } from '../auth/password';
+import { isUniqueViolation, UserRepository } from '../db/users';
+import {
+  databaseUrlOf,
+  writeInstanceConfig,
+  type SetupDbConfig,
+} from './instance';
+import { initializeDatabase, testConnection } from './database';
+import { SetupToken } from './token';
+import pg from 'pg';
+
+const { Pool } = pg;
+
+const DbBody = z
+  .object({
+    host: z.string().trim().min(1).max(255),
+    port: z.coerce.number().int().min(1).max(65_535),
+    user: z.string().trim().min(1).max(120),
+    password: z.string().max(200),
+    database: z
+      .string()
+      .trim()
+      .min(1)
+      .max(63)
+      .regex(/^[A-Za-z0-9_-]+$/, '数据库名只允许字母、数字、下划线与连字符'),
+    ssl: z.boolean().optional(),
+  })
+  .strict();
+
+const AdminBody = z
+  .object({
+    email: z.string().trim().min(3).max(254).email(),
+    nickname: z.string().trim().min(2).max(16),
+    password: z.string().min(10).max(72),
+  })
+  .strict();
+
+export interface SetupServerOptions {
+  token: SetupToken;
+  configPath: string;
+  /** 进程退出注入点：测试里替换为记录调用，生产用 `process.exit`。 */
+  exit?: (code: number) => void;
+  version?: string;
+  /** 前端构建产物目录；缺省时按仓库布局探测，找不到就返回极简内置页。 */
+  webDist?: string | null;
+}
+
+export interface SetupState {
+  tested: SetupDbConfig | null;
+  migrated: boolean;
+  migrations: number;
+  adminUserId: string | null;
+}
+
+const FALLBACK_HTML = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="referrer" content="no-referrer" />
+<meta name="robots" content="noindex" />
+<title>钟楼谜团 · 首次安装</title>
+<style>
+  :root{color-scheme:dark}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1318;color:#e6e9ee;
+       font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+  main{width:min(36rem,calc(100% - 2rem));padding:2rem;background:#141a21;border:1px solid #303b49;border-radius:12px}
+  h1{margin:0 0 .5rem;font-size:22px}
+  p{margin:.5rem 0;color:#c3cad4}
+  code{font-family:ui-monospace,Menlo,monospace;color:#dfc186}
+  .note{margin-top:1rem;padding:.75rem 1rem;border:1px solid #6d5222;border-radius:8px;color:#dfc186}
+</style></head>
+<body><main>
+  <h1>钟楼谜团 · 首次安装</h1>
+  <p>服务已进入 setup 模式，只监听 <code>127.0.0.1:8080</code>，尚未连接数据库。</p>
+  <p>安装口令已写入服务器上的 <code>setup-token</code>（0600），并打印在进程启动横幅里。</p>
+  <p class="note">未找到前端构建产物，当前显示内置极简页。同步前端静态文件后刷新本页即可使用完整安装向导。</p>
+  <p>接口就绪：<code>/api/setup/status</code>、<code>/healthz</code>。请通过 HTTPS 或 SSH 隧道访问，口令不会出现在 URL 里。</p>
+</main></body></html>`;
+
+const MIME: Record<string, string> = {
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.json': 'application/json; charset=utf-8',
+};
+
+async function isFile(filePath: string): Promise<boolean> {
+  try {
+    return (await stat(filePath)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function resolveWebDist(configured?: string | null): Promise<string | null> {
+  const candidates = [
+    configured ?? null,
+    process.env.WEB_DIST ?? null,
+    fileURLToPath(new URL('../../../web/dist/', import.meta.url)),
+    fileURLToPath(new URL('../../web/dist/', import.meta.url)),
+    path.join(process.cwd(), 'apps/web/dist'),
+  ].filter((item): item is string => Boolean(item));
+  for (const candidate of candidates) {
+    if (await isFile(path.join(candidate, 'index.html'))) return candidate;
+  }
+  return null;
+}
+
+function tokenHeader(request: FastifyRequest): string | undefined {
+  const raw = request.headers['x-setup-token'];
+  return Array.isArray(raw) ? raw[0] : raw;
+}
+
+/**
+ * setup 模式（§2.19）：只挂 `/api/setup/*`、`/healthz` 与安装页，其余一律 404。
+ * 不连数据库、不注册业务路由——连接串要等 db/test 通过后才存在。
+ */
+export async function buildSetupServer(options: SetupServerOptions): Promise<{
+  app: FastifyInstance;
+  state: SetupState;
+}> {
+  const exit = options.exit ?? ((code: number) => process.exit(code));
+  const version = options.version ?? process.env.BOTC_VERSION ?? '0.1.0';
+  const webDist = await resolveWebDist(options.webDist);
+
+  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } });
+  const dbLimiter = new FixedWindowLimiter();
+  const setupLimiter = new FixedWindowLimiter();
+  const state: SetupState = { tested: null, migrated: false, migrations: 0, adminUserId: null };
+
+  const setupError = (
+    reply: FastifyReply,
+    code: keyof typeof ERROR_STATUS,
+    message: string,
+    details?: Record<string, unknown>,
+  ) =>
+    reply
+      .code(ERROR_STATUS[code])
+      .send({ ok: false, error: { code, message, ...(details ? { details } : {}) } });
+
+  const rejectToken = async (request: FastifyRequest, reply: FastifyReply) => {
+    const query = request.query as Record<string, unknown> | undefined;
+    const body = request.body as Record<string, unknown> | undefined;
+    if (query && typeof query === 'object' && 'token' in query) {
+      await options.token.verify(undefined);
+      return setupError(reply, 'SETUP_TOKEN_INVALID', '口令不正确或已过期');
+    }
+    if (body && typeof body === 'object' && !Array.isArray(body) && 'token' in body) {
+      await options.token.verify(undefined);
+      return setupError(reply, 'SETUP_TOKEN_INVALID', '口令不正确或已过期');
+    }
+    const value = tokenHeader(request);
+    if (!value) return setupError(reply, 'SETUP_TOKEN_REQUIRED', '缺少安装口令');
+    const verified = await options.token.verify(value);
+    if (!verified.ok) return setupError(reply, 'SETUP_TOKEN_INVALID', '口令不正确或已过期');
+    return null;
+  };
+
+  const clientIp = (request: FastifyRequest) => request.ip ?? 'unknown';
+
+  app.addHook('onSend', async (request, reply, payload) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('X-Robots-Tag', 'noindex, nofollow');
+    reply.header('Referrer-Policy', 'no-referrer');
+    if (request.url.startsWith('/setup') || request.url.startsWith('/api/setup')) {
+      reply.header('Cache-Control', 'no-store');
+    }
+    return payload;
+  });
+
+  app.get('/healthz', async () => ({
+    ok: true,
+    mode: 'setup',
+    db: 'not-configured',
+    uptime: process.uptime(),
+  }));
+
+  /** 免 token：前端据此区分 open / closed（404 也视为已关闭）。 */
+  app.get('/api/setup/status', async () => ({
+    ok: true,
+    initialized: false,
+    mode: 'setup',
+    version,
+  }));
+
+  /** 口令校验步骤单独一个接口：把"验证口令"与"测试数据库"分开，错误可分类。 */
+  app.post('/api/setup/token', async (request, reply) => {
+    if (!setupLimiter.hit(`setup:${clientIp(request)}`, { limit: 10, windowMs: 60_000 })) {
+      return setupError(reply, 'RATE_LIMITED', '尝试过于频繁，请稍后再试');
+    }
+    const rejected = await rejectToken(request, reply);
+    if (rejected) return rejected;
+    return { ok: true };
+  });
+
+  app.post('/api/setup/db/test', async (request, reply) => {
+    if (!dbLimiter.hit(`db:${clientIp(request)}`, { limit: 5, windowMs: 60_000 })) {
+      return setupError(reply, 'RATE_LIMITED', '尝试过于频繁，请稍后再试');
+    }
+    const rejected = await rejectToken(request, reply);
+    if (rejected) return rejected;
+    const parsed = DbBody.safeParse(request.body);
+    if (!parsed.success) {
+      return setupError(reply, 'INVALID_COMMAND', '数据库连接参数不合法');
+    }
+    const result = await testConnection(parsed.data);
+    if (!result.ok) {
+      return setupError(
+        reply,
+        'SETUP_DB_UNREACHABLE',
+        result.reason === 'auth' ? '用户名或密码不正确' : result.message,
+        { reason: result.reason },
+      );
+    }
+    state.tested = parsed.data;
+    return { ok: true, serverVersion: result.serverVersion, latencyMs: result.latencyMs };
+  });
+
+  app.post('/api/setup/db/init', async (request, reply) => {
+    if (!setupLimiter.hit(`setup:${clientIp(request)}`, { limit: 10, windowMs: 60_000 })) {
+      return setupError(reply, 'RATE_LIMITED', '尝试过于频繁，请稍后再试');
+    }
+    const rejected = await rejectToken(request, reply);
+    if (rejected) return rejected;
+    if (state.migrated) {
+      return { ok: true, migrated: false, migrations: 0, alreadyInitialized: true };
+    }
+    const tested = state.tested;
+    if (!tested) {
+      return setupError(reply, 'SETUP_DB_UNREACHABLE', '请先测试连接，通过后再建库');
+    }
+    const result = await initializeDatabase(tested);
+    if (!result.ok) {
+      const code =
+        result.reason === 'permission'
+          ? 'SETUP_DB_NO_CREATE_PERMISSION'
+          : result.reason === 'migration'
+            ? 'SETUP_DB_MIGRATION_FAILED'
+            : 'SETUP_DB_UNREACHABLE';
+      return setupError(reply, code, result.message, { reason: result.reason });
+    }
+    state.migrated = true;
+    state.migrations = result.migrations;
+    state.adminUserId = result.adminUserId;
+    return {
+      ok: true,
+      migrated: true,
+      migrations: result.migrations,
+      created: result.created,
+      alreadyInitialized: result.adminUserId !== null,
+    };
+  });
+
+  app.post('/api/setup/admin', async (request, reply) => {
+    if (!setupLimiter.hit(`setup:${clientIp(request)}`, { limit: 10, windowMs: 60_000 })) {
+      return setupError(reply, 'RATE_LIMITED', '尝试过于频繁，请稍后再试');
+    }
+    const rejected = await rejectToken(request, reply);
+    if (rejected) return rejected;
+    const tested = state.tested;
+    if (!state.migrated || !tested) {
+      return setupError(reply, 'INVALID_COMMAND', '请先完成建库与迁移');
+    }
+    if (state.adminUserId) {
+      return { ok: true, userId: state.adminUserId, alreadyInitialized: true };
+    }
+    const parsed = AdminBody.safeParse(request.body);
+    if (!parsed.success) {
+      return setupError(reply, 'INVALID_COMMAND', '管理员信息不合法');
+    }
+    const passwordError = validatePassword(parsed.data.password);
+    if (passwordError) {
+      return setupError(reply, passwordError.code, passwordError.message);
+    }
+
+    const pool = new Pool({
+      connectionString: databaseUrlOf(tested),
+      max: 2,
+      connectionTimeoutMillis: 5_000,
+    });
+    const users = new UserRepository(pool);
+    try {
+      const existing = await users.firstActiveAdminId();
+      if (existing) {
+        state.adminUserId = existing;
+        return { ok: true, userId: existing, alreadyInitialized: true };
+      }
+      const user = await users.createAccount({
+        nickname: parsed.data.nickname,
+        email: normalizeEmail(parsed.data.email),
+        passwordHash: await hashPassword(parsed.data.password),
+        recoveryCodeHash: null,
+        role: 'admin',
+      });
+      state.adminUserId = user.userId;
+      return { ok: true, userId: user.userId };
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        return setupError(reply, 'EMAIL_TAKEN', '该邮箱已注册');
+      }
+      throw error;
+    } finally {
+      await pool.end().catch(() => undefined);
+    }
+  });
+
+  app.post('/api/setup/finish', async (request, reply) => {
+    if (!setupLimiter.hit(`setup:${clientIp(request)}`, { limit: 10, windowMs: 60_000 })) {
+      return setupError(reply, 'RATE_LIMITED', '尝试过于频繁，请稍后再试');
+    }
+    const rejected = await rejectToken(request, reply);
+    if (rejected) return rejected;
+    const tested = state.tested;
+    const adminUserId = state.adminUserId;
+    if (!state.migrated || !tested) {
+      return setupError(reply, 'INVALID_COMMAND', '请先完成建库与迁移');
+    }
+    if (!adminUserId) {
+      return setupError(reply, 'INVALID_COMMAND', '请先创建首个管理员');
+    }
+
+    const { password: _password, ...database } = tested;
+    try {
+      await writeInstanceConfig(options.configPath, {
+        version: 1,
+        databaseUrl: databaseUrlOf(tested),
+        database,
+        adminUserId,
+        createdAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      app.log.error({ error }, '写入 instance.json 失败');
+      return setupError(reply, 'STORAGE_ERROR', '配置写入失败，请检查目录权限后重试');
+    }
+    await options.token.destroy();
+    // 先让响应发出去，再交给 systemd 的 Restart=always 拉起重启（§2.19.3：不做热切换）。
+    setTimeout(() => exit(0), 100).unref?.();
+    return { ok: true, finished: true };
+  });
+
+  app.get('/setup', serveSetupPage);
+  app.get('/setup/', serveSetupPage);
+  app.get('/assets/*', async (request, reply) => {
+    if (!webDist) return reply.code(404).send({ ok: false });
+    const relative = (request.params as { '*': string })['*'] ?? '';
+    const target = path.resolve(webDist, 'assets', relative);
+    if (!target.startsWith(path.resolve(webDist, 'assets') + path.sep)) {
+      return reply.code(404).send({ ok: false });
+    }
+    try {
+      const body = await readFile(target);
+      reply.header('Content-Type', MIME[path.extname(target).toLowerCase()] ?? 'application/octet-stream');
+      reply.header('Cache-Control', 'no-store');
+      return reply.send(body);
+    } catch {
+      return reply.code(404).send({ ok: false });
+    }
+  });
+
+  async function serveSetupPage(_request: FastifyRequest, reply: FastifyReply) {
+    if (!webDist) {
+      reply.header('Content-Type', 'text/html; charset=utf-8');
+      return reply.send(FALLBACK_HTML);
+    }
+    try {
+      const html = await readFile(path.join(webDist, 'index.html'), 'utf8');
+      reply.header('Content-Type', 'text/html; charset=utf-8');
+      reply.header('Cache-Control', 'no-store');
+      return reply.send(html);
+    } catch {
+      reply.header('Content-Type', 'text/html; charset=utf-8');
+      return reply.send(FALLBACK_HTML);
+    }
+  }
+
+  app.setNotFoundHandler((_request, reply) =>
+    reply.code(404).send({ ok: false, error: { code: 'NOT_FOUND', message: '页面不存在' } }),
+  );
+
+  app.setErrorHandler((error, _request, reply) => {
+    app.log.error({ error }, 'setup 请求失败');
+    return reply
+      .code(500)
+      .send({ ok: false, error: { code: 'STORAGE_ERROR', message: '安装流程出错，请重试' } });
+  });
+
+  return { app, state };
+}
