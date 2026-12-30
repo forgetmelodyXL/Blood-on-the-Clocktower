@@ -59,8 +59,9 @@ curl -fsSL -o /tmp/bootstrap.sh \
 sudo bash /tmp/bootstrap.sh --from-github main
 ```
 
-`--from-github main` 会下载源码包到 `/tmp` 后调用 `install.sh`；交互只问一次 **1Panel 静态站点根**
-（默认探测唯一站点，默认建议 `/opt/1panel/www/sites/<域名>/index`）。全自动：
+`--from-github main` 会把源码包（`codeload.github.com/<repo>/tar.gz/<ref>`，失败回退 `github.com/.../archive`）下载到 `/tmp` 后调用 `install.sh`。
+单文件模式下（`/tmp` 里只有 `bootstrap.sh`、没有 `lib.sh`）脚本会先下载源码，再用仓库内的完整脚本继续，因此 `curl -o /tmp/bootstrap.sh` 直接执行是支持的。
+交互只问一次 **1Panel 静态站点根**（默认探测唯一站点，默认建议 `/opt/1panel/www/sites/<域名>/index`）。全自动：
 
 ```bash
 sudo bash /tmp/bootstrap.sh --from-github main --web-root /opt/1panel/www/sites/botc.example.com/index --yes
