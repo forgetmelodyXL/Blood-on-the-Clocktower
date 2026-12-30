@@ -28,15 +28,17 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 需要完整历史：tag 取“最近一次改到 apps/packages 的提交”，不是 ops 提交
+          fetch-depth: 0
 
       - id: meta
         name: 计算不可变 tag
         run: |
           tag='${{ inputs.tag }}'
           if [ -z "$tag" ]; then
-            # 取最近一次改到业务源码的提交，避免把 ops 提交（仅 infra/CI）当成镜像 tag
             tag="$(git log -1 --format=%h -- apps packages || true)"
-            [ -n "$tag" ] || tag="$(git rev-parse --short=7 HEAD)"
+            [ -n "$tag" ] || { echo "无法确定源码 tag，请检查 checkout fetch-depth" >&2; exit 1; }
           fi
           case "$tag" in
             latest|'') echo "非法 tag: $tag" >&2; exit 1 ;;
