@@ -33,11 +33,15 @@ gen_secret() {
   fi
 }
 
+# 离线包在仓库根提供 .env.production.example（含镜像 tag）；源码构建回退到 infra/.env.example
+TEMPLATE="${REPO_ROOT}/.env.production.example"
+[[ -f "${TEMPLATE}" ]] || TEMPLATE="${INFRA_DIR}/.env.example"
+
 tmp="$(mktemp)"
 sed \
   -e "s|^PG_PASSWORD=.*|PG_PASSWORD=$(gen_secret)|" \
   -e "s|^SESSION_SECRET=.*|SESSION_SECRET=$(gen_secret)|" \
-  "${INFRA_DIR}/.env.example" > "${tmp}"
+  "${TEMPLATE}" > "${tmp}"
 
 chmod 600 "${tmp}"
 mv "${tmp}" "${ENV_FILE}"
@@ -53,10 +57,11 @@ cat <<'EOF'
 可选：ICP_POLICE_NUMBER          公安联网备案号，未备案可留空
 
 另需填写：
-  - API_TAG                      首个发布 tag（如 2026.01.05-8f3c21a，禁止 latest）
+  - API_TAG                      发布 tag（离线包已预填，禁止 latest）
 
 然后：
   - 确认 1Panel 已建站、证书已签发，反代指向 127.0.0.1:8080
   - infra/scripts/preflight.sh 复查
-  - infra/scripts/deploy.sh <tag> 首次构建并启动
+  - 离线包：infra/scripts/install-offline.sh
+  - 源码构建：infra/scripts/deploy.sh <tag> 首次构建并启动
 EOF

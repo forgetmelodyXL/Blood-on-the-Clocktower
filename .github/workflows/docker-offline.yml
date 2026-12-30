@@ -1,0 +1,133 @@
+# ---------------------------------------------------------------------------
+# 离线交付包：构建 linux/amd64 业务镜像 → docker save（含 postgres）→ 冒烟
+# 触发：推送到 ops/docker-offline-* 分支，或在 Actions 页面手动 Run workflow
+# 产物：botc-images-<tag>（artifact），供本地组装 botc-docker-<tag>.tar.gz
+# 说明：沙箱无 Docker 时用本工作流构建；不在服务器上构建镜像。
+# ---------------------------------------------------------------------------
+name: docker-offline
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '镜像 tag（留空用当前提交 short sha）'
+        required: false
+        type: string
+  push:
+    branches:
+      - 'ops/docker-offline-*'
+
+permissions:
+  contents: read
+
+jobs:
+  image-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: meta
+        name: 计算不可变 tag
+        run: |
+          tag='${{ inputs.tag }}'
+          if [ -z "$tag" ]; then
+            tag="$(git rev-parse --short=7 HEAD)"
+          fi
+          case "$tag" in
+            latest|'') echo "非法 tag: $tag" >&2; exit 1 ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "使用 tag: $tag"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: 构建 api（linux/amd64）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/api.Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: botc-api:${{ steps.meta.outputs.tag }}
+          build-args: |
+            PNPM_VERSION=9.15.4
+            NPM_REGISTRY=https://registry.npmjs.org
+          cache-from: type=gha,scope=botc-api
+          cache-to: type=gha,mode=max,scope=botc-api
+
+      - name: 构建 web（linux/amd64）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/web.Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: botc-web:${{ steps.meta.outputs.tag }}
+          build-args: |
+            PNPM_VERSION=9.15.4
+            NPM_REGISTRY=https://registry.npmjs.org
+          cache-from: type=gha,scope=botc-web
+          cache-to: type=gha,mode=max,scope=botc-web
+
+      - name: 拉取 postgres:16-alpine（linux/amd64）
+        run: docker pull --platform linux/amd64 postgres:16-alpine
+
+      - name: 校验架构并 docker save
+        run: |
+          set -euo pipefail
+          TAG='${{ steps.meta.outputs.tag }}'
+          mkdir -p dist
+          for image in "botc-api:${TAG}" "botc-web:${TAG}" "postgres:16-alpine"; do
+            platform="$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')"
+            echo "$image $platform $(docker image inspect "$image" --format '{{.Id}}')"
+            [ "$platform" = "linux/amd64" ] || { echo "架构错误: $image $platform" >&2; exit 1; }
+          done
+          docker save -o "dist/botc-images-${TAG}.tar" \
+            "botc-api:${TAG}" "botc-web:${TAG}" "postgres:16-alpine"
+          ls -lh dist
+          (cd dist && sha256sum "botc-images-${TAG}.tar" > "botc-images-${TAG}.tar.sha256")
+
+      - name: 上传镜像 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: botc-images-${{ steps.meta.outputs.tag }}
+          path: dist/botc-images-${{ steps.meta.outputs.tag }}.tar*
+          if-no-files-found: error
+          retention-days: 7
+
+  bundle-smoke:
+    needs: image-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载镜像 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: botc-images-${{ needs.image-build.outputs.tag }}
+          path: dist
+
+      - name: 导入镜像
+        run: |
+          set -euo pipefail
+          ls -lh dist
+          docker load -i dist/botc-images-*.tar
+
+      - name: compose 冒烟（健康检查 / 注册 / 建房 / 日志）
+        run: |
+          set -euo pipefail
+          chmod +x infra/scripts/*.sh
+          ./infra/scripts/smoke-offline.sh '${{ needs.image-build.outputs.tag }}'
+
+      - name: 上传冒烟日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: botc-smoke-${{ needs.image-build.outputs.tag }}
+          path: smoke/smoke.log
+          if-no-files-found: warn
+          retention-days: 7

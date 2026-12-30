@@ -1,0 +1,148 @@
+# ---------------------------------------------------------------------------
+# R1 离线部署编排（镜像由 CI 构建，服务器只 load，不构建、不拉取）
+# 与 infra/compose.yml 的差异只有三点：
+#   1. 没有 build:，镜像必须已在 docker images 里（install-offline.sh 负责 load）
+#   2. pull_policy: never，断网也不会尝试拉取
+#   3. env_file 支持 BOTC_ENV_FILE 覆盖（冒烟用独立 .env，避免碰生产配置）
+# 入口仍然只有 127.0.0.1:8080；公网 80/443 与 TLS 由 1Panel 反代负责。
+# 依赖：Docker Engine 26+ / Compose v2.24+
+# ---------------------------------------------------------------------------
+name: botc
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+services:
+  # ---- 唯一入口：nginx（静态 + 反代），只绑 127.0.0.1 ----
+  web:
+    image: ${WEB_IMAGE:-botc-web}:${API_TAG:?API_TAG 必须在 .env 中设置，禁止 latest}
+    pull_policy: never
+    ports:
+      - '${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080'
+    environment:
+      CSP_IMG_SRC: '${CSP_IMG_SRC:-https://oss.gstonegames.com}'
+      # 只替换 CSP_IMG_SRC，避免 envsubst 吃掉 nginx 的 $host / $uri 等变量
+      NGINX_ENVSUBST_FILTER: '^CSP_IMG_SRC$'
+      TZ: ${TZ:-Asia/Shanghai}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 10s
+    logging: *logging
+    restart: unless-stopped
+    networks:
+      - edge
+
+  # ---- 应用：不暴露任何宿主机端口，只被 web 经 compose 网络访问 ----
+  api:
+    image: ${API_IMAGE:-botc-api}:${API_TAG:?API_TAG 必须在 .env 中设置，禁止 latest}
+    pull_policy: never
+    env_file:
+      - ${BOTC_ENV_FILE:-../.env}
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://botc:${PG_PASSWORD:?PG_PASSWORD 必填}@postgres:5432/botc
+      # 备案号由 API 运行时下发到前端页脚（无需重新构建 web 镜像）
+      ICP_NUMBER: ${ICP_NUMBER:-}
+      ICP_POLICE_NUMBER: ${ICP_POLICE_NUMBER:-}
+      TZ: ${TZ:-Asia/Shanghai}
+    expose:
+      - '3000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: 768m
+    cpus: 1.0
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 20s
+    logging: *logging
+    restart: unless-stopped
+    networks:
+      - edge
+      - data
+
+  # ---- 数据：无端口、无公网 ----
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    pull_policy: never
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - max_connections=50
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - wal_compression=on
+      - -c
+      - log_min_duration_statement=500
+    environment:
+      POSTGRES_DB: botc
+      POSTGRES_USER: botc
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?PG_PASSWORD 必填}
+      PGDATA: /var/lib/postgresql/data/pgdata
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    shm_size: 256mb
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U botc -d botc']
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    mem_limit: 1200m
+    cpus: 1.0
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    logging: *logging
+    restart: unless-stopped
+    networks:
+      - data
+
+networks:
+  edge:
+  data:
+
+volumes:
+  pgdata:
