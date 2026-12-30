@@ -46,6 +46,9 @@ fi
 
 PUBLIC_ORIGIN="$(env_get PUBLIC_ORIGIN)"
 APP_ORIGIN="$(env_get APP_ORIGIN)"
+ICP_NUMBER="$(env_get ICP_NUMBER)"
+PG_PASSWORD_VALUE="$(env_get PG_PASSWORD)"
+SESSION_SECRET_VALUE="$(env_get SESSION_SECRET)"
 TAG="$(env_get API_TAG)"
 API_IMAGE="$(env_get API_IMAGE botc-api)"
 WEB_IMAGE="$(env_get WEB_IMAGE botc-web)"
@@ -55,6 +58,12 @@ POSTGRES_IMAGE="$(env_get POSTGRES_IMAGE postgres:16-alpine)"
   || die "PUBLIC_ORIGIN 未填写或仍是占位值：${PUBLIC_ORIGIN}"
 [[ -n "${APP_ORIGIN}" && "${APP_ORIGIN}" != *example.com* ]] \
   || die "APP_ORIGIN 未填写或仍是占位值：${APP_ORIGIN}"
+[[ -n "${ICP_NUMBER}" && "${ICP_NUMBER}" != *XXXX* ]] \
+  || die "ICP_NUMBER 未填写（备案后必须展示，形如 京ICP备12345678号）"
+[[ -n "${PG_PASSWORD_VALUE}" && "${PG_PASSWORD_VALUE}" != CHANGE_ME* ]] \
+  || die "PG_PASSWORD 未填写（推荐 openssl rand -hex 32）"
+[[ -n "${SESSION_SECRET_VALUE}" && "${SESSION_SECRET_VALUE}" != CHANGE_ME* ]] \
+  || die "SESSION_SECRET 未填写（推荐 openssl rand -hex 32）"
 [[ -n "${TAG}" && "${TAG}" != CHANGE_ME* && "${TAG}" != latest ]] \
   || die "API_TAG 未填写、仍是占位值或为 latest：${TAG}"
 [[ "$(stat -c %a "${ENV_FILE}")" == "600" ]] || warn "${ENV_FILE} 权限不是 600（含数据库口令，建议 chmod 600）"

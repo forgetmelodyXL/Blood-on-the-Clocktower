@@ -40,7 +40,7 @@ server {
     # 容器内 nginx 已带 CSP/X-Frame-Options 等；这里只补 HSTS 与基础项
     add_header X-Content-Type-Options "nosniff" always;
 
-    location ^~ / {
+    location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
 

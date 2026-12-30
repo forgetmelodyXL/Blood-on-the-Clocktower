@@ -44,7 +44,7 @@ image_exists() {
 }
 
 require_env_file() {
-  [[ -f "${ENV_FILE}" ]] || die "找不到 ${ENV_FILE}（从 infra/.env.example 复制并填写，chmod 600）"
+  [[ -f "${ENV_FILE}" ]] || die "找不到 ${ENV_FILE}（运行 infra/scripts/init-env.sh 生成，或从 .env.production.example 复制并填写，chmod 600）"
   [[ -r "${ENV_FILE}" ]] || die "${ENV_FILE} 不可读（权限？）"
 }
 
@@ -96,12 +96,12 @@ acquire_lock() {
 }
 
 docker_compose_version_ok() {
-  local v
+  local v major minor
   v="$(docker compose version --short 2>/dev/null || true)"
-  [[ -n "${v}" ]] || return 1
+  v="${v#v}"
   # 需要 v2.24+（up --wait / mem_limit / depends_on.condition）
-  local major minor
-  major="${v%%.*}"
-  minor="$(printf '%s' "${v}" | cut -d. -f2)"
-  [[ "${major}" -ge 2 && "${minor}" -ge 24 ]]
+  [[ "${v}" =~ ^([0-9]+)\.([0-9]+) ]] || return 1
+  major="${BASH_REMATCH[1]}"
+  minor="${BASH_REMATCH[2]}"
+  ((major > 2 || (major == 2 && minor >= 24)))
 }
