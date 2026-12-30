@@ -112,7 +112,7 @@ else
   log "用户 ${APP_USER} 已存在"
 fi
 mkdir -p "${APP_DIR}" "${RELEASES_DIR}" "${DATA_DIR}" "${PNPM_STORE_DIR}"
-chmod 750 "${APP_DIR}"
+chmod 755 "${APP_DIR}"
 chmod 700 "${DATA_DIR}"
 if [[ "$(id -u)" -eq 0 ]]; then
   chown "${APP_USER}:${APP_USER}" "${DATA_DIR}" "${PNPM_STORE_DIR}"
