@@ -111,6 +111,11 @@ DATABASE_URL='postgres://botc:<DB_PASSWORD>@127.0.0.1:5432/botc' \
 
 ### 3.0 一键引导（推荐：交互式，自动建库）
 
+> ⚠️ **口径变更（待改，不作最终交付）**：下一版安装将**不再询问域名、不再建库、不问数据库**——安装只做代码/依赖/构建/systemd/静态，生成一次性 setup token 写入 `/opt/botc/.setup-token`（600）并打印，API 以 setup 模式启动；数据库配置、测试/建库/迁移、首个管理员改由首次网页 `/setup` 完成（具体契约待架构师方案）。
+> 因此本节 `--quick` 的「自动建库」与域名交互**仅为临时行为，标记待改**；基础安装（依赖/构建/版本闸门迁移/systemd/静态同步）继续沿用。
+
+> 另：`bootstrap.sh` 的交互已改为统一从 `/dev/tty` 读取，`curl -o /tmp/botc-bootstrap.sh && sudo bash /tmp/botc-bootstrap.sh --from-github main` 这类"先下载再执行"的方式可正常输入（管道 `curl | bash` 会吞掉交互，不推荐）。
+
 ```bash
 # 私有仓库：先上传源码包（当前仓库为 PRIVATE，匿名拉取不可用）
 scp botc-native-976af28.tar.gz root@<服务器>:/tmp/
