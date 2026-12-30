@@ -17,6 +17,7 @@ import {
 } from '@botc/contracts';
 import { planChannels } from './channels';
 import type { ScriptRoleRule, ScriptRules } from './types';
+import { activeWhisperFor } from './whisper';
 
 export interface ProjectContext {
   /** 服务端时间；快照里的 `serverNow` 用它，客户端据此校准倒计时。 */
@@ -171,10 +172,17 @@ function renderChannels(
       canWrite,
     };
     if (!canWrite) {
-      view.lockedReason =
-        channel.kind === 'group' && channel.id === 'public' && truth.phase === 'night'
-          ? 'night'
-          : 'closed';
+      if (channel.kind === 'group' && channel.id === 'public' && truth.phase === 'night') {
+        view.lockedReason = 'night';
+      } else if (
+        channel.kind === 'dm' &&
+        viewer.kind === 'player' &&
+        activeWhisperFor(truth, viewer.seat)
+      ) {
+        view.lockedReason = 'whisper';
+      } else {
+        view.lockedReason = 'closed';
+      }
     }
     return view;
   });

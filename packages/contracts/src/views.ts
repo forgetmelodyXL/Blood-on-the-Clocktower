@@ -74,7 +74,8 @@ export const ChannelViewSchema = z.object({
   kind: z.enum(['group', 'direct']),
   label: z.string().min(1),
   canWrite: z.boolean(),
-  lockedReason: z.enum(['night', 'closed']).optional(),
+  /** `whisper`：玩家私聊进行中，与说书人私聊只读（§17.3、D40）。 */
+  lockedReason: z.enum(['night', 'whisper', 'closed']).optional(),
 });
 export type ChannelView = z.infer<typeof ChannelViewSchema>;
 

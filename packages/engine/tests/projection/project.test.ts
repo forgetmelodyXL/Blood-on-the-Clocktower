@@ -211,6 +211,26 @@ describe('视图契约基线（§2.5.1）', () => {
     expect(publicChannel).toMatchObject({ canWrite: false, lockedReason: 'night' });
   });
 
+  it('私聊进行中：与说书人私聊只读并标 lockedReason=whisper，公聊可写（§17.3）', () => {
+    const state = toDay();
+    state.whispers = [{ id: 'w-busy', a: 1, b: 2, startedAt: 100, closedAt: null, closedBy: null }];
+    const view = viewOf(state, { kind: 'player', seat: 1 });
+    expect(view.channels.find((item) => item.id === 'dm:st:1')).toMatchObject({
+      canWrite: false,
+      lockedReason: 'whisper',
+    });
+    expect(view.channels.find((item) => item.id === 'public')?.canWrite).toBe(true);
+    // 说书人多槽：同一频道对说书人仍可写。
+    const stView = viewOf(state, { kind: 'st' });
+    expect(stView.channels.find((item) => item.id === 'dm:st:1')?.canWrite).toBe(true);
+
+    state.whispers = [];
+    expect(
+      viewOf(state, { kind: 'player', seat: 1 }).channels.find((item) => item.id === 'dm:st:1')
+        ?.canWrite,
+    ).toBe(true);
+  });
+
   it('me.canAct 按阶段快照', () => {
     const lobby = lobbyWithPlayers();
     const lobbyView = viewOf(lobby, { kind: 'player', seat: 1 });

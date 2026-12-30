@@ -108,13 +108,24 @@ export function ChatPanel({ gameId, view, liveMessages, offline, onSend }: Props
 
   const seats = new Map(view.seats.map((seat) => [seat.index, seat]));
   const draft = drafts[activeChannelId] ?? '';
+  const ownWhisper = view.me.whisperId
+    ? view.whispers.find((whisper) => whisper.id === view.me.whisperId)
+    : undefined;
+  const whisperPeer =
+    ownWhisper && view.me.seat !== null
+      ? ownWhisper.a === view.me.seat
+        ? ownWhisper.b
+        : ownWhisper.a
+      : null;
   const lockedReason =
     active === null
       ? COPY.composerDisabled
       : !active.canWrite
         ? active.lockedReason === 'night'
           ? COPY.composerNight
-          : COPY.composerDisabled
+          : active.lockedReason === 'whisper' && whisperPeer !== null
+            ? COPY.composerWhisperBusy(whisperPeer)
+            : COPY.composerDisabled
         : null;
 
   const deliver = async (channelId: string, text: string) => {

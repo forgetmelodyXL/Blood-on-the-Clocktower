@@ -112,6 +112,13 @@ describe('聊天历史接口（M6）', () => {
       expect(sent.statusCode).toBe(200);
     }
 
+    // 与说书人私聊：未占线时可写，先留一条历史用于稍后验证"占线仍可读"。
+    const dmToSt = await command(server.app, p1, gameId, 'chat.send', {
+      channel: 'dm:st:1',
+      text: '给说书人',
+    });
+    expect(dmToSt.statusCode).toBe(200);
+
     // 耳语：接受后在公共频道生成一条系统消息。
     const invited = await command(server.app, p1, gameId, 'whisper.invite', { seat: 2 });
     expect(invited.statusCode).toBe(200);
@@ -128,11 +135,32 @@ describe('聊天历史接口（M6）', () => {
       text: '悄悄话',
     });
     expect(whisper.statusCode).toBe(200);
-    const dmToSt = await command(server.app, p1, gameId, 'chat.send', {
-      channel: 'dm:st:1',
-      text: '给说书人',
+
+    // 私聊进行中：与说书人私聊投影为只读（§17.3），但历史仍可读。
+    const busyView = await server.app.inject({
+      method: 'GET',
+      url: `/api/games/${gameId}/view`,
+      headers: { cookie: p1 },
     });
-    expect(dmToSt.statusCode).toBe(200);
+    expect(busyView.statusCode).toBe(200);
+    expect(
+      busyView
+        .json<{
+          view: { channels: Array<{ id: string; canWrite: boolean; lockedReason?: string }> };
+        }>()
+        .view.channels.find((channel) => channel.id === 'dm:st:1'),
+    ).toMatchObject({ canWrite: false, lockedReason: 'whisper' });
+    const stDmWhileBusy = await server.app.inject({
+      method: 'GET',
+      url: `/api/games/${gameId}/chats?channel=${encodeURIComponent('dm:st:1')}`,
+      headers: { cookie: p1 },
+    });
+    expect(stDmWhileBusy.statusCode).toBe(200);
+    expect(
+      stDmWhileBusy
+        .json<{ messages: Array<{ text: string }> }>()
+        .messages.map((message) => message.text),
+    ).toEqual(['给说书人']);
 
     const page = async (before?: { at: number; id: string }) => {
       const query = new URLSearchParams({ channel: 'public', limit: '2' });

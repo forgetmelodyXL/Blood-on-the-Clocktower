@@ -67,6 +67,31 @@ describe('planChannels', () => {
     }
   });
 
+  it('私聊进行中与说书人私聊只读，退出后恢复（§17.3）', () => {
+    const state = channelFixture();
+    const dmTo = (plan: ReturnType<typeof planChannels>, seat: number) =>
+      plan.text.find(
+        (item) =>
+          item.channel.kind === 'dm' &&
+          item.channel.a.kind === 'st' &&
+          item.channel.b.kind === 'seat' &&
+          item.channel.b.index === seat,
+      );
+    const publicOf = (plan: ReturnType<typeof planChannels>) =>
+      plan.text.find((item) => item.channel.kind === 'group' && item.channel.id === 'public');
+
+    // 3 号正在与 4 号私聊：DM 频道仍可读（频道保留），但不可写；公聊不受影响。
+    const busy = planChannels(state, 3, 'player');
+    expect(dmTo(busy, 3)?.canWrite).toBe(false);
+    expect(publicOf(busy)?.canWrite).toBe(true);
+    // 未占线的玩家与说书人（多槽）都不受影响。
+    expect(dmTo(planChannels(state, 1, 'player'), 1)?.canWrite).toBe(true);
+    expect(dmTo(planChannels(state, 0, 'st'), 3)?.canWrite).toBe(true);
+
+    state.whispers = state.whispers.filter((whisper) => whisper.id !== 'w-1');
+    expect(dmTo(planChannels(state, 3, 'player'), 3)?.canWrite).toBe(true);
+  });
+
   it('投影里的公聊频道同样不读取私聊状态（D39）', () => {
     const state = channelFixture();
     const publicView = (seat: number) =>

@@ -263,6 +263,15 @@ test('说书人控制台同时展示多路私聊，公聊不被私聊禁用', as
     await startWhisper(from, to, fromSeat, toSeat);
   }
 
+  // 私聊进行中：与说书人私聊仍可读但输入禁用，并给出先退出的原因（§17.3）。
+  await p1.page.getByTestId('channel-dm:st:1').click();
+  await expect(p1.page.getByTestId('chat-input')).toBeDisabled();
+  await expect(p1.page.getByTestId('composer-disabled-reason')).toContainText(
+    '你正在与 2 号私聊，先退出才能与说书人私聊',
+  );
+  await p1.page.getByTestId('channel-public').click();
+  await expect(p1.page.getByTestId('chat-input')).toBeEnabled();
+
   // 说书人控制台同时展示两路进行中的私聊，并可逐个结束。
   await expect(st.page.getByTestId('st-whispers')).toContainText('1 号 ↔ 2 号');
   await expect(st.page.getByTestId('st-whispers')).toContainText('3 号 ↔ 4 号');
@@ -270,11 +279,18 @@ test('说书人控制台同时展示多路私聊，公聊不被私聊禁用', as
   await expect(st.page.getByTestId('st-whispers')).not.toContainText('1 号 ↔ 2 号');
   await expect(st.page.getByTestId('st-whispers')).toContainText('3 号 ↔ 4 号');
 
-  // D39：身处私聊的玩家仍能正常公聊，输入框不置灰。
+  // 退出私聊后「与说书人私聊」立即恢复可写。
+  await p1.page.getByTestId('channel-dm:st:1').click();
   await expect(p1.page.getByTestId('chat-input')).toBeEnabled();
-  await p1.page.getByTestId('chat-input').fill('两路私聊时的公聊');
-  await p1.page.getByTestId('chat-send').click();
-  await expect(p3.page.getByTestId('chat-messages')).toContainText('两路私聊时的公聊');
+  await expect(p1.page.getByTestId('composer-disabled-reason')).toHaveCount(0);
+
+  // D39：身处私聊的玩家仍能正常公聊，输入框不置灰。
+  await p1.page.getByTestId('channel-public').click();
+  await p3.page.getByTestId('channel-public').click();
+  await expect(p3.page.getByTestId('chat-input')).toBeEnabled();
+  await p3.page.getByTestId('chat-input').fill('两路私聊时的公聊');
+  await p3.page.getByTestId('chat-send').click();
+  await expect(p1.page.getByTestId('chat-messages')).toContainText('两路私聊时的公聊');
 
   for (const context of [st.context, p1.context, p2.context, p3.context, p4.context]) {
     await context.close();

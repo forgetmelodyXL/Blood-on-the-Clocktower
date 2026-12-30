@@ -53,7 +53,7 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
         },
       },
       {
-        "canWrite": true,
+        "canWrite": false,
         "channel": {
           "a": {
             "kind": "st",
@@ -245,7 +245,7 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
         },
       },
       {
-        "canWrite": true,
+        "canWrite": false,
         "channel": {
           "a": {
             "kind": "st",
@@ -437,7 +437,7 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
         },
       },
       {
-        "canWrite": true,
+        "canWrite": false,
         "channel": {
           "a": {
             "kind": "st",
@@ -629,7 +629,7 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
         },
       },
       {
-        "canWrite": true,
+        "canWrite": false,
         "channel": {
           "a": {
             "kind": "st",
@@ -821,7 +821,7 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
         },
       },
       {
-        "canWrite": true,
+        "canWrite": false,
         "channel": {
           "a": {
             "kind": "st",
@@ -1013,7 +1013,7 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
         },
       },
       {
-        "canWrite": true,
+        "canWrite": false,
         "channel": {
           "a": {
             "kind": "st",
@@ -1219,7 +1219,7 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
         },
       },
       {
-        "canWrite": true,
+        "canWrite": false,
         "channel": {
           "a": {
             "kind": "st",
@@ -1411,7 +1411,7 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
         },
       },
       {
-        "canWrite": true,
+        "canWrite": false,
         "channel": {
           "a": {
             "kind": "st",
@@ -1603,7 +1603,7 @@ exports[`planChannels > 全阶段快照（说书人 / 玩家 / 旁观） 1`] = `
         },
       },
       {
-        "canWrite": true,
+        "canWrite": false,
         "channel": {
           "a": {
             "kind": "st",
