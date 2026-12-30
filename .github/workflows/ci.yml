@@ -135,6 +135,10 @@ jobs:
       # api 只在 ENABLE_TEST_BOTS=true 时下发 config.testBots=true 并接受 isTest 建房，
       # 否则勾选框置灰，getByTestId('test-room').check() 会一直等到用例超时。
       ENABLE_TEST_BOTS: 'true'
+      # 注册限流默认 5 次/小时/IP（生产默认值不动，只放宽 CI）：
+      # 全量用例本身要 4 次注册，失败重试（retries=1）会打满额度，
+      # 后续用例就变成 429「未登录」，把真实失败原因盖掉。
+      AUTH_REGISTER_RATE_LIMIT: '20'
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
