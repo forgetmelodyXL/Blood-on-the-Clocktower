@@ -26,6 +26,7 @@ export function SpectatorRoom({
       topbar={<RoomTopBar view={view} chrome={chrome} />}
       phasebar={<RoomPhaseTrack view={view} />}
       banner={<RoomBanner view={view} chrome={chrome} />}
+      seats={view.seats}
       left={
         <section className="panel seat-panel" data-testid="spectator-seats">
           <header className="panel-head">

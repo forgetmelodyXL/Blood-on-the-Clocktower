@@ -1,24 +1,22 @@
 import type { GameView } from '@botc/contracts';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { initialOf } from '../../lib/format';
 import { TokenChip } from './TokenChip';
+import type { RingDensity } from './ringLayout';
 
 type Seat = GameView['seats'][number];
 
-export interface SeatPosition {
-  left: string;
-  top: string;
-}
-
 interface Props {
   seat: Seat;
-  density: 'compact' | 'normal' | 'full';
+  /** 卡内密度由 --seat-size 派生（§4.3.2），不再按视口切。 */
+  density: RingDensity;
+  /** 环上的序号，定位完全由 CSS 用 --i / --n 计算（§4.3.3）。 */
+  index: number;
   isSelf: boolean;
   active?: boolean;
   whisper?: boolean;
-  /** 40px 紧凑卡：死亡角标优先，右下状态点最多 1 个。 */
-  dense?: boolean;
-  position?: SeatPosition;
+  /** 说书人视图且 S ≥ 56 才在卡内显示真实角色名。 */
+  showRole?: boolean;
   onSelect?: (seat: number) => void;
   canTakeSeat?: boolean;
   onTakeSeat?: (seat: number) => void;
@@ -32,34 +30,33 @@ function roleOf(seat: Seat): { nameZh: string; team: string } | null {
 }
 
 /**
- * 座位卡：号在左上、亡在右上、状态点在右下（提名 → 耳语 → 离线，最多 2 个）。
- * 死亡用灰度 + "亡" + 隐藏文本表达；自己用 1px 金色内描边。
+ * 座位卡：固定 S×S + 裁切，内容只做"少显示"（§4.3.2 / §6.5）。
+ * 号在左上、亡在右上、状态点在右下；昵称单行省略，完整昵称走 aria-label。
  */
 export function SeatCard({
   seat,
   density,
+  index,
   isSelf,
   active = false,
   whisper = false,
-  dense = false,
-  position,
+  showRole = false,
   onSelect,
   canTakeSeat = false,
   onTakeSeat,
   actions,
 }: Props) {
   const occupied = seat.nickname !== null;
-  const role = roleOf(seat);
+  const role = showRole && density !== 'compact' ? roleOf(seat) : null;
   const tokens = 'tokens' in seat ? seat.tokens : [];
   const statusList = [
     seat.nominatedToday ? { className: 'flag-nominated', title: '今日已被提名' } : null,
     whisper ? { className: 'flag-whisper', title: '耳语中' } : null,
     occupied && !seat.connected ? { className: 'flag-offline', title: '离线' } : null,
-  ]
-    .filter((item): item is { className: string; title: string } => item !== null)
-    .slice(0, dense ? 1 : 2);
-  // 40px 卡：死亡角标优先级最高，出现死亡时不再画右下状态点。
-  const statuses = seat.alive ? statusList : dense ? [] : statusList;
+  ].filter((item): item is { className: string; title: string } => item !== null);
+  // 44/48 卡只留一个状态点，死亡角标优先级最高。
+  const statuses = seat.alive ? statusList.slice(0, density === 'compact' ? 1 : 2) : [];
+  const label = `${seat.index} 号 ${seat.nickname ?? '空座'}${seat.alive ? '' : '（已死亡）'}`;
   const classes = [
     'seat-card',
     `density-${density}`,
@@ -74,9 +71,12 @@ export function SeatCard({
   return (
     <article
       className={classes}
-      style={position ? { left: position.left, top: position.top } : undefined}
+      style={{ '--i': index } as CSSProperties}
       data-testid={`seat-${seat.index}`}
       data-seat={seat.index}
+      data-hit
+      aria-label={label}
+      title={seat.nickname ?? undefined}
       onClick={() => onSelect?.(seat.index)}
     >
       <span className="seat-index">{seat.index}</span>
@@ -90,7 +90,7 @@ export function SeatCard({
       </span>
       <span className="seat-nick">{seat.nickname ?? '空座'}</span>
 
-      {role && density !== 'compact' ? (
+      {role ? (
         <span className={`seat-role team-${role.team}`} title={role.nameZh}>
           {role.nameZh}
         </span>
@@ -109,8 +109,8 @@ export function SeatCard({
 
       {tokens.length > 0 ? (
         <span className="seat-tokens">
-          {tokens.map((token, index) => (
-            <TokenChip key={`${token.kind}-${index}`} token={token} />
+          {tokens.map((token, tokenIndex) => (
+            <TokenChip key={`${token.kind}-${tokenIndex}`} token={token} />
           ))}
         </span>
       ) : null}

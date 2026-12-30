@@ -35,7 +35,7 @@ export function PhaseTrack({ phase, day, alive, total }: Props) {
           );
         })}
       </ol>
-      <span className="phasebar-meta">
+      <span className="phasebar-meta is-optional">
         第 {day} 天 · 存活 {alive}/{total}
       </span>
     </div>

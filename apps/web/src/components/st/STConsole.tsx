@@ -1,4 +1,4 @@
-import type { StGameView, StSeatView } from '@botc/contracts';
+import type { CommandType, StGameView, StSeatView } from '@botc/contracts';
 import { COPY, TEAM_LABEL, TOKEN_LABEL } from '../../lib/copy';
 import { Badge } from '../ui/Badge';
 import { AnnounceComposer } from './AnnounceComposer';
@@ -29,6 +29,31 @@ const PHASE_ACTION: Partial<Record<StGameView['phase'], string>> = {
 
 const TOKEN_KINDS = ['poisoned', 'drunk', 'mad', 'protected'] as const;
 
+/**
+ * 当前阶段的唯一主操作：右栏与 T1 底部操作条共用同一判定，
+ * 避免"窄屏底部条和右栏说法不一致"。
+ */
+export function primaryActionOf(
+  view: StGameView,
+): { testId: string; label: string; command: CommandType } | null {
+  if (view.phase === 'lobby')
+    return { testId: 'deal', label: COPY.startDeal, command: 'game.deal' };
+  if (view.phase === 'voting') {
+    return { testId: 'resolve', label: '宣布投票结果', command: 'vote.resolve' };
+  }
+  if (view.phase === 'ended') return null;
+  if (view.phase === 'night') {
+    const pending = view.nightQueue.some((item) => item.status === 'pending');
+    return {
+      testId: 'advance',
+      label: pending ? '完成当前步骤' : '进入黎明',
+      command: 'phase.advance',
+    };
+  }
+  const label = PHASE_ACTION[view.phase];
+  return label ? { testId: 'advance', label, command: 'phase.advance' } : null;
+}
+
 /** 说书人控制台：当前步骤 / 阶段控制 / 计时 / 消息 / 座位详情。 */
 export function STConsole({
   view,
@@ -56,7 +81,7 @@ export function STConsole({
       : (PHASE_ACTION[view.phase] ?? null);
 
   return (
-    <div className="st-console">
+    <div className="st-console" data-testid="st-console">
       {step ? (
         <StepCard
           step={step}

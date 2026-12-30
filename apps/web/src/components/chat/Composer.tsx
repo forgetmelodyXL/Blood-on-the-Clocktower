@@ -13,7 +13,7 @@ const MAX_LENGTH = 500;
 export function Composer({ value, disabledReason, offline, rateLimited, onChange, onSend }: Props) {
   const disabled = disabledReason !== null || offline;
   return (
-    <div className={`composer ${offline ? 'is-offline' : ''}`}>
+    <div className={`composer ${offline ? 'is-offline' : ''}`} data-testid="chat-composer">
       <textarea
         data-testid="chat-input"
         rows={2}

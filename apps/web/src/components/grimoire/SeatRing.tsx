@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { GameView } from '@botc/contracts';
 import { SeatCard } from './SeatCard';
+import { densityOf, layoutRing, type RingDensity } from './ringLayout';
 
 type Seat = GameView['seats'][number];
 
@@ -23,8 +24,11 @@ interface Props {
 
 /**
  * 统一座位环（大厅与房内同一组件）。
- * 房内紧凑环：≤10 座 52、11–15 座 44（栏宽 <320 时 40）；
- * R = D/2 − 30（≤10 座）/ D/2 − 26；>15 座或容器 <260 退 3 列网格。
+ *
+ * 半径与座位卡尺寸由「容器内容宽 + 座位数」共同派生（§4.2）：
+ * 44 卡在 311 内容宽起可用，< 311 退网格；尺寸不再跟随视口断点。
+ * ResizeObserver 只把结果写成 CSS 变量（宽度变化 < 4px 不重算），
+ * 座位定位完全交给 CSS 的 --i / --n（§4.3.3），React 不做逐座角度计算。
  */
 export function SeatRing({
   seats,
@@ -41,79 +45,74 @@ export function SeatRing({
   onSelect,
   actionsOf,
 }: Props) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [width, setWidth] = useState(360);
-  const [narrowViewport, setNarrowViewport] = useState(false);
-
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const update = () => setWidth(element.clientWidth || 360);
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const query = window.matchMedia('(max-width: 1023px)');
-    const update = () => setNarrowViewport(query.matches);
-    update();
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
-  }, []);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const lastWidth = useRef(0);
+  const [mode, setMode] = useState<'ring' | 'list'>('ring');
+  const [density, setDensity] = useState<RingDensity>('compact');
 
   const count = seats.length;
-  const compact = variant === 'compact';
-  const ring = count <= 15 && width >= 260 && !narrowViewport;
-  const seatSize = compact ? (count <= 10 ? 52 : width < 290 ? 40 : 44) : count <= 10 ? 72 : 64;
-  const radius = ring ? Math.max(70, width / 2 - (count <= 10 ? 30 : 26)) : 0;
+
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const apply = () => {
+      const width = stage.clientWidth;
+      if (!width) return;
+      if (lastWidth.current !== 0 && Math.abs(width - lastWidth.current) < 4) return;
+      lastWidth.current = width;
+      const next = layoutRing(width, width, count);
+      stage.style.setProperty('--seat-size', `${next.mode === 'ring' ? next.seat : 44}px`);
+      stage.style.setProperty('--ring-radius', `${next.mode === 'ring' ? next.radius : 0}px`);
+      setMode(next.mode);
+      setDensity(next.mode === 'ring' ? densityOf(next.seat) : 'compact');
+    };
+
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [count]);
+
+  const showRole = view === 'st';
 
   return (
     <>
-      <div
-        ref={ref}
-        className={`seat-ring ${ring ? 'is-ring' : 'is-grid'} ${
-          compact ? 'is-compact' : 'is-wide'
-        }`}
-        style={{ '--seat-size': `${seatSize}px` } as CSSProperties}
-        data-testid="seat-ring"
-      >
-        {ring ? (
-          <div className="seat-ring-center" aria-hidden="true">
-            <span className="ring-day">第 {day} 天</span>
-            <span className="ring-alive">存活 {aliveCount}</span>
-            <span className="ring-phase">{phaseLabel}</span>
-          </div>
-        ) : null}
-        {seats.map((seat, index) => {
-          const angle = (index / Math.max(1, count)) * Math.PI * 2 - Math.PI / 2;
-          return (
+      <div ref={stageRef} className="seat-ring-stage" data-testid="seat-ring-stage">
+        <div
+          className="seat-ring"
+          data-mode={mode}
+          data-density={density}
+          data-variant={variant}
+          data-testid="seat-ring"
+          style={{ '--n': count } as CSSProperties}
+        >
+          {mode === 'ring' ? (
+            <div className="seat-ring-center" aria-hidden="true">
+              <span className="ring-day">第 {day} 天</span>
+              <span className="ring-alive">存活 {aliveCount}</span>
+              <span className="ring-phase">{phaseLabel}</span>
+            </div>
+          ) : null}
+          {seats.map((seat, index) => (
             <SeatCard
               key={seat.index}
               seat={seat}
-              density={view === 'st' ? 'full' : 'normal'}
+              index={index}
+              density={density}
+              showRole={showRole}
               isSelf={seat.index === meSeat}
               active={seat.index === activeSeat}
               whisper={whisperSeats.has(seat.index)}
-              dense={compact && seatSize <= 40}
-              position={
-                ring
-                  ? {
-                      left: `calc(50% + ${Math.cos(angle) * radius}px)`,
-                      top: `calc(50% + ${Math.sin(angle) * radius}px)`,
-                    }
-                  : undefined
-              }
               canTakeSeat={canTakeSeat?.(seat)}
               onTakeSeat={onTakeSeat}
               onSelect={onSelect}
               actions={actionsOf?.(seat)}
             />
-          );
-        })}
+          ))}
+        </div>
       </div>
-      {!ring ? (
+      {mode === 'list' ? (
         <p className="ring-adjacency">首尾相邻：1 号 ↔ {count} 号（按就座顺序判定）</p>
       ) : null}
     </>

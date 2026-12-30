@@ -9,7 +9,7 @@ interface Props {
   onRetry: () => void;
 }
 
-/** 断线横幅：常驻在阶段条之后、arena 之前，z-index 高于抽屉（--z-banner）。 */
+/** 断线横幅：覆盖层（顶栏 + 阶段条之下），不占文档流，布局零位移（§5.5）。 */
 export function ConnectionBanner({ status, retryCount, nextRetryAt, onRetry }: Props) {
   const [restored, setRestored] = useState(false);
   const previous = useRef(status);

@@ -5,7 +5,7 @@ import { ChatPanel } from '../chat/ChatPanel';
 import { SeatRing } from '../grimoire/SeatRing';
 import { MarkLegend } from '../st/MarkLegend';
 import { NightQueue } from '../st/NightQueue';
-import { STConsole } from '../st/STConsole';
+import { primaryActionOf, STConsole } from '../st/STConsole';
 import { STStatus } from '../st/STStatus';
 import { VotePanel } from '../vote/VotePanel';
 import { AppShell } from '../shell/AppShell';
@@ -40,6 +40,7 @@ export function StRoom({
   const whisperSeats = new Set(view.whispers.flatMap((whisper) => [whisper.a, whisper.b]));
   const detailSeat = view.seats.find((seat) => seat.index === selectedSeat) ?? null;
   const hasVote = Boolean(view.voting) || view.nominations.length > 0;
+  const primary = primaryActionOf(view);
 
   return (
     <AppShell
@@ -47,6 +48,23 @@ export function StRoom({
       topbar={<RoomTopBar view={view} chrome={chrome} />}
       phasebar={<RoomPhaseTrack view={view} />}
       banner={<RoomBanner view={view} chrome={chrome} />}
+      seats={view.seats}
+      actions={
+        primary ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            data-primary
+            data-testid={`bar-${primary.testId}`}
+            disabled={busy || offline}
+            onClick={() => onCommand(primary.command, {})}
+          >
+            {primary.label}
+          </button>
+        ) : (
+          <p className="panel-hint">对局已结束，可在抽屉导出复盘。</p>
+        )
+      }
       left={
         <div className="rail-stack">
           <section className="panel grimoire" data-testid="grimoire">

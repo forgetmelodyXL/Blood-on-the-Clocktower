@@ -38,7 +38,7 @@ export function TopBar({
 
   return (
     <header className="topbar">
-      <div className="brand">
+      <div className="brand is-optional">
         <span className="brand-mark">染</span>
         <span className="brand-name">钟楼谜团</span>
       </div>
@@ -50,7 +50,7 @@ export function TopBar({
           </span>
         ) : null}
         {script ? (
-          <span className="topbar-script">
+          <span className="topbar-script is-optional">
             <strong className="script-name" data-testid="script-name">
               {script.name}
             </strong>
@@ -71,7 +71,7 @@ export function TopBar({
         </Badge>
         <button
           type="button"
-          className={`connection connection-${connection}`}
+          className={`connection connection-${connection} is-optional`}
           data-testid="connection"
           onClick={connection === 'online' ? undefined : onRetry}
           title={connection === 'online' ? '实时连接正常' : '点击立即重试'}
@@ -81,7 +81,7 @@ export function TopBar({
         </button>
       </div>
 
-      <div className="topbar-actions">
+      <div className="topbar-actions is-optional">
         {onOpenSettings ? (
           <button
             type="button"

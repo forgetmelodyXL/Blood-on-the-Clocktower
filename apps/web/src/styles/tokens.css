@@ -171,21 +171,17 @@
   /* ========== 布局尺寸 ========== */
   --topbar-h: 56px;
   --phasebar-h: 40px;
-  --rail-left-w: 300px;   /* 房内左栏：魔典 / 座位 */
-  --rail-right-w: 340px;  /* 房内右栏：控制台 / 行动区 */
-  --chat-min-w: 420px;
-  --content-max-w: 1440px;
   --lobby-max-w: 1200px;
   --drawer-w: 420px;
   --input-min-h: 40px;
   --button-h: 40px;
   --button-h-sm: 32px;
-  --touch-target: 44px;   /* 触控下限，R1.5 生效 */
+  --touch-target: 44px;   /* 命中区下限（§6），视觉可以更小 */
 
-  /* ========== 魔典（受容器查询驱动，见 §2.14） ========== */
-  --seat-size: 72px;      /* xl 默认：桌面 */
-  --seat-gap: 12px;
-  --ring-radius: 208px;   /* 由座位数与 --seat-size 计算后由 JS/内联变量覆盖 */
+  /* ========== 魔典（尺寸由 layoutRing 按容器宽 + 座位数派生，见 §4） ========== */
+  --seat-size: 44px;      /* 运行时由 ResizeObserver 覆盖 */
+  --seat-gap: 8px;
+  --ring-radius: 0px;     /* 运行时由 ResizeObserver 覆盖 */
   --seat-label-h: 16px;
   --token-size: 18px;
   --density: normal;      /* compact | normal | full，座位卡变体 */
@@ -196,37 +192,6 @@
   --bp-xl: 1280px;
   --container-grimoire-sm: 560px;
   --container-grimoire-lg: 760px;
-}
-
-/* 断点密度：座位卡尺寸与栏宽随视口收窄（R1 桌面为主，R1.5 复用同一套） */
-@media (max-width: 1279px) {
-  :root {
-    --seat-size: 64px;
-    --rail-left-w: 272px;
-    --rail-right-w: 320px;
-  }
-}
-
-@media (max-width: 1023px) {
-  :root {
-    --seat-size: 56px;
-    --topbar-h: 52px;
-    --rail-left-w: 240px;
-    --rail-right-w: 288px;
-    --chat-min-w: 320px;
-  }
-}
-
-@media (max-width: 639px) {
-  :root {
-    --seat-size: 44px;
-    --topbar-h: 48px;
-    --rail-left-w: 100%;
-    --rail-right-w: 100%;
-    --chat-min-w: 0px;
-    --drawer-w: 100%;
-    --button-h: 44px; /* 触控 */
-  }
 }
 
 /* 用户在系统层关闭动效时，全部动画归零（仅保留状态变化） */
@@ -248,3 +213,81 @@
  * 说明：方案 §2.14 的 sm 是"<640 手机竖屏"（即 base），不要再用 Tailwind 默认的 sm:640 + md:768，
  *       否则 md 档会与方案的 640–1023 不一致。
  */
+
+/* ===========================================================================
+ * 响应式层（《响应式与缩放策略 v1.0》P0-01）
+ *
+ * 1. 只换单位、不改数值：按 1rem = 16px 原样换算，默认外观零变化；
+ * 2. 布局尺寸一律给上下限，缩放后由容器查询 + cqi 连续派生；
+ * 3. 本段之后不再出现"按视口切栏宽"的媒体查询（§2.5 / §7 A5）。
+ * ========================================================================= */
+
+:root {
+  /* ---- 字号（rem 化，正文不随视口缩，§3.3） ---- */
+  --text-2xs: 0.6875rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.875rem;
+  --text-lg: 1rem;
+  --text-xl: 1.125rem;
+  --text-2xl: 1.375rem;
+  --text-3xl: 1.75rem;
+  --text-4xl: 2.25rem;
+
+  /* ---- 间距（rem 化） ---- */
+  --space-1: 0.125rem;
+  --space-2: 0.25rem;
+  --space-3: 0.375rem;
+  --space-4: 0.5rem;
+  --space-5: 0.75rem;
+  --space-6: 1rem;
+  --space-7: 1.25rem;
+  --space-8: 1.5rem;
+  --space-9: 2rem;
+  --space-10: 2.5rem;
+  --space-11: 3rem;
+  --space-12: 4rem;
+
+  /* ---- 圆角（rem 化；发丝线与焦点环仍用 px，§3.4） ---- */
+  --radius-xs: 0.125rem;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.75rem;
+
+  /* ---- 主壳（唯一的视口高度持有者，§2.1） ---- */
+  --shell-max-w: 1600px;
+  --shell-pad-x: clamp(12px, 1.6vw, 32px);
+  --app-h: 100dvh;
+
+  /* ---- 留白：只让留白与标题流体（§3.3） ---- */
+  --gutter: clamp(12px, 1.6vw, 32px);
+  --rail-pad: clamp(8px, 1vw, 16px);
+  --panel-pad: clamp(12px, 1.2vw, 20px);
+
+  /* ---- 三栏上下限（§2.2）；上限由 .shell-st / .shell-player 覆盖 ----
+   * 左栏下限 372 = 352（§10.1）+ 滚动条预留（scrollbar-gutter: stable ≈ 16px）+ 面板边框，
+   * 这样 15 座在左栏最小状态下仍有 ≥311 内容宽，才画得出 44px 卡（§4.3.1）。 */
+  --rail-left-min: 372px;
+  --rail-left-max: 460px;
+  --rail-right-min: 280px;
+  --rail-right-max: 360px;
+  --center-min: 320px;
+
+  /* ---- 魔典（§4）：内边距与净距固定，座位卡尺寸由 JS 派生 ---- */
+  --gri-pad: 8px;
+  --seat-gap: 8px;
+  --ring-pad: 8px;
+  --seat-min: 44px;
+  --seat-max: 72px;
+
+  /* ---- 标题与数字（§3.3，上下限比 ≤ 1.6:1） ---- */
+  --display-title: clamp(1.375rem, 1.2rem + 0.6vw, 1.75rem);
+  --num-hero: clamp(1.75rem, 1.55rem + 0.8vw, 2rem);
+  --body: 0.875rem;
+  --body-line: 1.5;
+
+  /* ---- 触控 ---- */
+  --touch-target: 44px;
+}
+

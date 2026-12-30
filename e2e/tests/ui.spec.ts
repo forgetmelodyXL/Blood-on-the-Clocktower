@@ -225,3 +225,251 @@ test('hidden 耳语：第三方看不到耳语系统消息', async ({ browser })
     await context.close();
   }
 });
+
+/**
+ * 响应式与缩放矩阵（《响应式与缩放策略 v1.0》§8.2 / §8.3）。
+ *
+ * 用 `setViewportSize` 模拟 Windows 显示缩放：缩放改变的是 CSS 视口，
+ * 不能用 `deviceScaleFactor`（那只改 DPR，不改布局视口）。
+ */
+type Tier = 'T3' | 'T2' | 'T1' | 'T0';
+
+interface MatrixRow {
+  name: string;
+  viewport: { width: number; height: number };
+  tier: Tier;
+}
+
+const MATRIX: MatrixRow[] = [
+  { name: '1366x768@100', viewport: { width: 1366, height: 768 }, tier: 'T3' },
+  { name: '1366x768@125', viewport: { width: 1092, height: 614 }, tier: 'T3' },
+  { name: '1440x900@125', viewport: { width: 1152, height: 720 }, tier: 'T3' },
+  { name: '1440x900@150', viewport: { width: 960, height: 600 }, tier: 'T2' },
+  { name: '1920x1080@150', viewport: { width: 1280, height: 720 }, tier: 'T3' },
+  { name: '1920x1080@175', viewport: { width: 1097, height: 617 }, tier: 'T3' },
+  { name: '2560x1440@100', viewport: { width: 2560, height: 1440 }, tier: 'T3' },
+  { name: '2560x1440@150', viewport: { width: 1707, height: 960 }, tier: 'T3' },
+  { name: 'tablet-768x1024', viewport: { width: 768, height: 1024 }, tier: 'T2' },
+  { name: 'tablet-768x1024@125', viewport: { width: 614, height: 819 }, tier: 'T1' },
+  { name: 'phone-430x932', viewport: { width: 430, height: 932 }, tier: 'T0' },
+  { name: 'phone-375x667', viewport: { width: 375, height: 667 }, tier: 'T0' },
+  { name: '1024x768@100', viewport: { width: 1024, height: 768 }, tier: 'T2' },
+];
+
+/** DOM 顺序固定：座位条 → 左栏 → 中栏 → 右栏 → 底部条（网格区域只做视觉重排）。 */
+async function arenaOrder(page: Page): Promise<string[]> {
+  return page
+    .getByTestId('arena')
+    .evaluate((element) =>
+      Array.from(element.children).map((child) => child.getAttribute('data-testid') ?? 'unnamed'),
+    );
+}
+
+/** A：页面与各滚动区都没有横向滚动条（座位条是规范允许的横滑区，单独断言）。 */
+async function horizontalOverflow(page: Page): Promise<{ target: string; delta: number }[]> {
+  return page.evaluate(() => {
+    const targets: Element[] = [document.scrollingElement!];
+    document.querySelectorAll('.rail, .chat-scroll').forEach((node) => targets.push(node));
+    return targets
+      .map((node) => ({
+        target: node === document.scrollingElement ? 'document' : node.className,
+        delta: node.scrollWidth - node.clientWidth,
+      }))
+      .filter((item) => item.delta > 0);
+  });
+}
+
+test('响应式矩阵：三档塌陷 / 无横向溢出 / 底部条安全区 / 横幅不重排', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const st = await openStoryteller(browser, '说书人');
+  const roomCode = await createRoom(st.page);
+  const p1 = await joinRoom(browser, roomCode, '玩家甲', 1);
+  const p2 = await joinRoom(browser, roomCode, '玩家乙', 2);
+  await deal(st.page);
+  await advanceUntil(st.page, '白天');
+
+  try {
+    for (const row of MATRIX) {
+      await st.page.setViewportSize(row.viewport);
+      await p1.page.setViewportSize(row.viewport);
+      await expect(st.page.getByTestId('arena')).toHaveAttribute('data-tier', row.tier);
+      await expect(p1.page.getByTestId('arena')).toHaveAttribute('data-tier', row.tier);
+      // 就位一帧，让魔典的 ResizeObserver 写回 --seat-size / --ring-radius
+      await st.page.waitForTimeout(120);
+
+      // 三档塌陷的 DOM 顺序与 data-tier 无关，任何宽度都必须一致
+      expect(await arenaOrder(st.page)).toEqual([
+        'rail-left',
+        'center',
+        'rail-right',
+        'seat-strip',
+        'action-bar',
+      ]);
+
+      // A：无横向溢出
+      expect(await horizontalOverflow(st.page)).toEqual([]);
+      expect(await horizontalOverflow(p1.page)).toEqual([]);
+
+      const strip = st.page.getByTestId('seat-strip');
+      const center = st.page.getByTestId('center');
+      const left = st.page.getByTestId('rail-left');
+      const right = st.page.getByTestId('rail-right');
+      const bar = p1.page.getByTestId('action-bar');
+
+      if (row.tier === 'T3') {
+        // 三栏同时可见，主操作在右栏
+        await expect(strip).toBeHidden();
+        await expect(bar).toBeHidden();
+        await expect(st.page.getByTestId('st-console')).toBeVisible();
+        const leftBox = (await left.boundingBox())!;
+        const centerBox = (await center.boundingBox())!;
+        const rightBox = (await right.boundingBox())!;
+        expect(leftBox.x + leftBox.width).toBeLessThanOrEqual(centerBox.x + 1);
+        expect(centerBox.x + centerBox.width).toBeLessThanOrEqual(rightBox.x + 1);
+        expect(rightBox.width).toBeGreaterThanOrEqual(279);
+      } else if (row.tier === 'T2') {
+        // 左栏先塌：座位条在顶部，魔典进抽屉；右栏保持完整
+        await expect(strip).toBeVisible();
+        await expect(bar).toBeHidden();
+        await expect(st.page.getByTestId('st-console')).toBeVisible();
+        const leftBox = (await left.boundingBox())!;
+        expect(leftBox.x + leftBox.width).toBeLessThanOrEqual(1);
+        const stripBox = (await strip.boundingBox())!;
+        const centerBox = (await center.boundingBox())!;
+        expect(stripBox.y + stripBox.height).toBeLessThanOrEqual(centerBox.y + 1);
+        // 座位条可横滑（放不下时靠滚动，不压缩 chip）
+        expect(await strip.evaluate((el) => getComputedStyle(el).overflowX)).toBe('auto');
+
+        await st.page.getByTestId('seat-chip-1').click();
+        await expect(left).toHaveClass(/is-open/);
+        // 抽屉有过渡动画，等它滑到位再量
+        await expect
+          .poll(async () => Math.round((await left.boundingBox())!.x), { timeout: 3000 })
+          .toBeGreaterThanOrEqual(0);
+        await left.getByRole('button', { name: '收起' }).click();
+        await expect(left).not.toHaveClass(/is-open/);
+        // 等抽屉滑回屏外，避免在过渡中途量几何
+        await expect
+          .poll(
+            async () => {
+              const box = (await left.boundingBox())!;
+              return Math.round(box.x + box.width);
+            },
+            { timeout: 3000 },
+          )
+          .toBeLessThanOrEqual(1);
+      } else {
+        // 右栏后塌：底部操作条常驻，右栏全文进抽屉
+        await expect(strip).toBeVisible();
+        await expect(bar).toBeVisible();
+        const barBox = (await bar.boundingBox())!;
+        expect(barBox.y + barBox.height).toBeLessThanOrEqual(row.viewport.height + 0.5);
+        // 底部条走安全区：padding-bottom 不低于 --space-3（env() 在无刘海环境为 0）
+        expect(
+          await bar.evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingBottom)),
+        ).toBeGreaterThanOrEqual(6);
+        expect(await strip.evaluate((el) => getComputedStyle(el).overflowX)).toBe('auto');
+        // 窄屏放不下 15 个 chip，必须真的能横滑而不是压缩
+        if (row.viewport.width < 760) {
+          expect(await strip.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+        }
+
+        const rightBox = (await right.boundingBox())!;
+        expect(rightBox.y).toBeGreaterThanOrEqual(row.viewport.height - 2);
+
+        // 主操作一键可达，且命中 ≥ 44
+        const primary = p1.page.locator('[data-testid="action-bar"] [data-primary]');
+        await expect(primary).toBeInViewport();
+        expect((await primary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        // 底部条不盖输入框
+        const composer = (await p1.page.getByTestId('chat-composer').boundingBox())!;
+        expect(composer.y + composer.height).toBeLessThanOrEqual(barBox.y + 1);
+
+        await p1.page.getByTestId('open-actions').click();
+        const playerRight = p1.page.getByTestId('rail-right');
+        await expect(playerRight).toHaveClass(/is-open/);
+        await expect(playerRight).toBeInViewport();
+        await playerRight.getByRole('button', { name: '收起' }).click();
+        await expect(playerRight).not.toHaveClass(/is-open/);
+        await expect
+          .poll(async () => Math.round((await playerRight.boundingBox())!.y), { timeout: 3000 })
+          .toBeGreaterThanOrEqual(row.viewport.height - 2);
+      }
+
+      // 魔典：内容宽 ≥ 311 走环（净距 ≥ S + 8、不出环）；不足 311 退列表（§4.4）
+      const ring = st.page.getByTestId('seat-ring');
+      // 环与座位必须在同一帧量：分两次取会把过渡中的抽屉位移混进来
+      const geometry = await st.page.evaluate(() => {
+        const element = document.querySelector('[data-testid="seat-ring"]') as HTMLElement | null;
+        const stage = document.querySelector(
+          '[data-testid="seat-ring-stage"]',
+        ) as HTMLElement | null;
+        if (!element || !stage) return null;
+        const style = getComputedStyle(element);
+        const box = element.getBoundingClientRect();
+        return {
+          stageWidth: stage.clientWidth,
+          seatSize: Number.parseFloat(style.getPropertyValue('--seat-size')),
+          mode: element.getAttribute('data-mode'),
+          ring: { x: box.x, width: box.width },
+          overflow: element.scrollWidth - element.clientWidth,
+          seats: [...document.querySelectorAll('[data-seat]')].map((card) => {
+            const rect = card.getBoundingClientRect();
+            return {
+              cx: rect.x + rect.width / 2,
+              cy: rect.y + rect.height / 2,
+              height: rect.height,
+            };
+          }),
+        };
+      });
+      expect(geometry).not.toBeNull();
+      const { stageWidth, seatSize, seats } = geometry!;
+      expect(seatSize).toBeGreaterThanOrEqual(44);
+      expect(seats.length).toBe(15);
+      expect(geometry!.overflow).toBe(0);
+
+      if (stageWidth >= 311) {
+        await expect(ring).toHaveAttribute('data-mode', 'ring');
+        expect(geometry!.mode).toBe('ring');
+        const ringBox = geometry!.ring;
+        for (let i = 0; i < seats.length; i += 1) {
+          for (let j = i + 1; j < seats.length; j += 1) {
+            expect(
+              Math.hypot(seats[i]!.cx - seats[j]!.cx, seats[i]!.cy - seats[j]!.cy),
+            ).toBeGreaterThanOrEqual(seatSize + 8 - 0.6);
+          }
+          // 卡片中心落在环内（扣除半个卡宽与外圈 8）
+          expect(seats[i]!.cx - seatSize / 2).toBeGreaterThanOrEqual(ringBox.x + 7);
+          expect(seats[i]!.cx + seatSize / 2).toBeLessThanOrEqual(ringBox.x + ringBox.width - 7);
+        }
+      } else {
+        // 311 以下不硬塞：退网格，但命中区仍 ≥ 44
+        await expect(ring).toHaveAttribute('data-mode', 'list');
+        expect(geometry!.mode).toBe('list');
+        for (const seat of seats) expect(seat.height).toBeGreaterThanOrEqual(44);
+      }
+    }
+
+    // 断线横幅：覆盖层，不参与高度链（不把战局下推）
+    await st.page.setViewportSize({ width: 1092, height: 614 });
+    await expect(st.page.getByTestId('arena')).toHaveAttribute('data-tier', 'T3');
+    const arenaBefore = (await st.page.getByTestId('arena').boundingBox())!;
+    const centerBefore = (await st.page.getByTestId('center').boundingBox())!;
+    await st.context.setOffline(true);
+    const banner = st.page.getByTestId('connection-banner');
+    await expect(banner).toBeVisible();
+    expect(await banner.evaluate((el) => getComputedStyle(el).position)).toBe('absolute');
+    const arenaAfter = (await st.page.getByTestId('arena').boundingBox())!;
+    const centerAfter = (await st.page.getByTestId('center').boundingBox())!;
+    expect(Math.abs(arenaAfter.y - arenaBefore.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(arenaAfter.height - arenaBefore.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(centerAfter.height - centerBefore.height)).toBeLessThanOrEqual(1);
+    await st.context.setOffline(false);
+    await expect(banner).toHaveCount(0, { timeout: 15_000 });
+  } finally {
+    for (const context of [st.context, p1.context, p2.context]) {
+      await context.close();
+    }
+  }
+});

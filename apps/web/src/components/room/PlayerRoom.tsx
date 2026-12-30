@@ -30,6 +30,8 @@ export function PlayerRoom({
   const whisperSeats = new Set(view.whispers.flatMap((whisper) => [whisper.a, whisper.b]));
   const inVote = Boolean(view.voting);
   const canNominate = view.phase === 'day' || view.phase === 'nomination';
+  const myVote = view.voting?.votes.find((vote) => vote.seat === meSeat)?.kind ?? null;
+  const voteDisabled = busy || offline || !view.me.canAct.vote || myVote !== null;
 
   return (
     <AppShell
@@ -51,6 +53,42 @@ export function PlayerRoom({
             }
           />
         </>
+      }
+      seats={view.seats}
+      actions={({ openActions }) =>
+        inVote ? (
+          <>
+            <button
+              type="button"
+              className="btn btn-primary"
+              data-primary
+              data-testid="bar-vote"
+              disabled={voteDisabled}
+              onClick={() => onCommand('vote.cast', { kind: 'for' })}
+            >
+              赞成
+            </button>
+            <button
+              type="button"
+              className="btn"
+              data-testid="bar-vote-against"
+              disabled={voteDisabled || !view.me.alive}
+              onClick={() => onCommand('vote.cast', { kind: 'against' })}
+            >
+              反对
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-primary"
+            data-primary
+            data-testid="bar-actions"
+            onClick={openActions}
+          >
+            {canNominate ? '提名 / 投票' : '当前阶段操作'}
+          </button>
+        )
       }
       left={
         <div className="rail-stack">
