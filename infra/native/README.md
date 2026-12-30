@@ -2,6 +2,7 @@
 
 > 适用：Ubuntu 22.04 amd64、1Panel v2（OpenResty 占 80/443）、已有 PostgreSQL 18.7（1Panel 应用容器，`127.0.0.1:5432`）。
 > 约束：**不装 Docker 跑应用、不新建数据库容器**；API 只监听 `127.0.0.1:8080`，公网 80/443 永远属于 1Panel。
+> **数据库版本口径：基准 PostgreSQL 16；现有 18.7 复用前必须在独立库跑完全部迁移 + 冒烟验证并放行**（§10）。
 > 代码版本：仓库 main `976af28`。
 
 ## 0. 拓扑与文件
@@ -11,32 +12,33 @@ Internet ──80/443(TLS)──► 1Panel OpenResty（站点静态根 + /api + 
                                    │
                                    ├─ /                → /opt/1panel/www/sites/<域名>/index（= apps/web/dist 同步目标）
                                    └─ /api、/socket.io → 127.0.0.1:8080  systemd: botc-api（Node 22）
-                                                                  └──► 127.0.0.1:5432  PostgreSQL 18.7（1Panel 容器，复用）
+                                                                  └──► 127.0.0.1:5432  PostgreSQL 18.7（1Panel 容器，复用；非基准版本，见 §10）
 ```
 
-| 项 | 值 |
-| --- | --- |
-| 代码/构建目录 | `/opt/botc`（系统用户 `botc`） |
-| 环境变量 | `/opt/botc/.env`（`600 root:root`，systemd `EnvironmentFile`） |
-| 构建产物 | `/opt/botc/apps/api/dist`、`/opt/botc/apps/web/dist` |
-| 版本快照 | `/opt/botc/.releases/<版本>/`（只存 dist，回滚用） |
-| 备份 | `/var/backups/botc`（`700`，dump + sha256 + globals） |
-| 服务 | `botc-api.service`，`Restart=always`，`127.0.0.1:8080` |
+| 项              | 值                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------------------ |
+| 代码/构建目录   | `/opt/botc`（系统用户 `botc`）                                                                   |
+| 环境变量        | `/opt/botc/.env`（`600 root:root`，systemd `EnvironmentFile`）                                   |
+| 构建产物        | `/opt/botc/apps/api/dist`、`/opt/botc/apps/web/dist`                                             |
+| 版本快照        | `/opt/botc/.releases/<版本>/`（只存 dist，回滚用）                                               |
+| DB 版本放行记录 | `/opt/botc/.pg-baseline-exception`（`migrate.sh --verify` 通过才写；迁移闸门据此放行非 16 版本） |
+| 备份            | `/var/backups/botc`（`700`，dump + sha256 + globals）                                            |
+| 服务            | `botc-api.service`，`Restart=always`，`127.0.0.1:8080`                                           |
 
 套件文件（本目录）：
 
-| 文件 | 作用 |
-| --- | --- |
-| `install.sh` | 首装：Node/pnpm → 用户 → 源码 → `.env` → 依赖/构建/迁移 → systemd → 静态同步 |
-| `upgrade.sh` | 升级：备份 → 快照 → 同步 → 构建 → 迁移 → 重启 → 校验（失败自动回滚构建产物） |
-| `rollback.sh` | 回滚构建产物；可选 `--db-dump` 连数据库一起回 |
-| `migrate.sh` | 迁移执行 / `--check` 体检 / `--dry-run` |
-| `backup.sh` | `pg_dump -Fc` + sha256 + globals + 保留清理 + `--drill` 恢复演练 |
-| `healthcheck.sh` | systemd / healthz / 端口暴露 / 静态资源 / 磁盘内存 / 备份时效，cron 友好 |
-| `botc-api.service` | systemd 单元（最小权限 + cgroup 限额） |
-| `1panel-site.conf` | 1Panel 站点片段（静态 + `/api` + `/socket.io` + WS upgrade） |
-| `.env.production.example` | 生产环境变量模板 |
-| `lib.sh` | 公共函数（路径、`.env` 读取、快照、PG 客户端封装） |
+| 文件                      | 作用                                                                                      |
+| ------------------------- | ----------------------------------------------------------------------------------------- |
+| `install.sh`              | 首装：Node/pnpm → 用户 → 源码 → `.env` → 依赖/构建/**版本闸门+迁移** → systemd → 静态同步 |
+| `upgrade.sh`              | 升级：备份 → 快照 → 同步 → 构建 → **版本闸门+迁移** → 重启 → 校验（失败自动回滚构建产物） |
+| `rollback.sh`             | 回滚构建产物；可选 `--db-dump` 连数据库一起回                                             |
+| `migrate.sh`              | 迁移前版本闸门 + 迁移执行 / `--verify` 非基准版本验证 / `--check` 体检 / `--dry-run`      |
+| `backup.sh`               | `pg_dump -Fc` + sha256 + globals + 保留清理 + `--drill` 恢复演练                          |
+| `healthcheck.sh`          | systemd / healthz / 端口暴露 / 静态资源 / 磁盘内存 / 备份时效，cron 友好                  |
+| `botc-api.service`        | systemd 单元（最小权限 + cgroup 限额）                                                    |
+| `1panel-site.conf`        | 1Panel 站点片段（静态 + `/api` + `/socket.io` + WS upgrade）                              |
+| `.env.production.example` | 生产环境变量模板                                                                          |
+| `lib.sh`                  | 公共函数（路径、`.env` 读取、快照、PG 客户端封装、版本闸门）                              |
 
 ## 1. 服务器前置
 
@@ -67,6 +69,8 @@ sudo timedatectl set-timezone Asia/Shanghai
 ```
 
 ## 2. 建库与账号（复用现有 PG 18.7，不新建容器）
+
+> 基准是 PostgreSQL 16。18.7 属于**非基准版本**：本节只负责建库/账号，能否作为 R1 生产库取决于 §10.2 的独立库验证；验证不通过改走 §10.3 的原生 PG16（端口 55433），不要另起容器。
 
 需要：库名 `botc`、登录角色 `botc`、强口令（下文 `<DB_PASSWORD>`；含 `@ : / ? # %` 必须百分号编码后再写进 URL）。
 
@@ -124,18 +128,18 @@ sudo bash infra/native/install.sh \
   --yes
 ```
 
-| 参数 | 说明 |
-| --- | --- |
-| `--domain` | `PUBLIC_ORIGIN`，带协议不带结尾斜杠；决定 Cookie 是否 `Secure` 与 Origin 校验 |
-| `--db-url` | 写入 `DATABASE_URL`；省略则从模板生成后要求你手工填 |
-| `--web-root` | 1Panel 站点根目录（= `.env` 的 `WEB_ROOT`）；省略则按 `--domain` 推导 |
-| `--version` | 首次版本号，写入 `.releases/CURRENT` |
-| `--yes` | 非交互 |
+| 参数                               | 说明                                                                                                              |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `--domain`                         | `PUBLIC_ORIGIN`，带协议不带结尾斜杠；决定 Cookie 是否 `Secure` 与 Origin 校验                                     |
+| `--db-url`                         | 写入 `DATABASE_URL`；省略则从模板生成后要求你手工填                                                               |
+| `--web-root`                       | 1Panel 站点根目录（= `.env` 的 `WEB_ROOT`）；省略则按 `--domain` 推导                                             |
+| `--version`                        | 首次版本号，写入 `.releases/CURRENT`                                                                              |
+| `--yes`                            | 非交互                                                                                                            |
 | `--node-mirror` / `--npm-registry` | 国内网络加速，如 `--node-mirror https://npmmirror.com/mirrors/node --npm-registry https://registry.npmmirror.com` |
-| `--skip-build` | 只铺文件/`.env`/systemd 单元（`.env` 没填好时先跑这个） |
-| `--static-only` | 只把现有 `apps/web/dist` 同步到 `WEB_ROOT`（站点建好后补跑） |
+| `--skip-build`                     | 只铺文件/`.env`/systemd 单元（`.env` 没填好时先跑这个）                                                           |
+| `--static-only`                    | 只把现有 `apps/web/dist` 同步到 `WEB_ROOT`（站点建好后补跑）                                                      |
 
-脚本做的事：装 Node 22 LTS（官方 tar.xz + sha256 校验）与 `pnpm@10.12.4` → 建系统用户 `botc` → 同步源码到 `/opt/botc`（排除 `.env`/`node_modules`/`dist`/`.git`）→ 生成 `.env`（随机 `SESSION_SECRET`，权限 600）→ `pnpm install --frozen-lockfile` → `pnpm build` → `node dist/migrate.js` → 安装并启动 `botc-api.service` → `curl /healthz` → 同步静态资源。
+脚本做的事：装 Node 22 LTS（官方 tar.xz + sha256 校验）与 `pnpm@10.12.4` → 建系统用户 `botc` → 同步源码到 `/opt/botc`（排除 `.env`/`node_modules`/`dist`/`.git`）→ 生成 `.env`（随机 `SESSION_SECRET`，权限 600）→ `pnpm install --frozen-lockfile` → `pnpm build` → **版本闸门**（非 16 且未放行时自动执行 `migrate.sh --verify`，验证不过就停）→ 迁移 → 安装并启动 `botc-api.service` → `curl /healthz` → 同步静态资源。
 
 ### 3.3 分步手动（等价，便于排障）
 
@@ -152,17 +156,17 @@ sudo bash /opt/botc/infra/native/install.sh --static-only
 
 ## 4. `.env` 必填项
 
-| 键 | 值 | 说明 |
-| --- | --- | --- |
-| `DATABASE_URL` | `postgres://botc:<口令>@127.0.0.1:5432/botc` | 口令特殊字符必须百分号编码 |
-| `SESSION_SECRET` | `openssl rand -hex 32` | 安装时自动生成 |
-| `PUBLIC_ORIGIN` | `https://botc.example.com` | 与证书域名、备案一致 |
-| `HOST` / `PORT` | `127.0.0.1` / `8080` | 只绑回环 |
-| `TRUST_PROXY` | `true` | 取反代后的真实 IP（限流/审计）；**没有反代时不要开** |
-| `ICP_NUMBER` | `京ICP备...` | 留空页脚不渲染，境内上线必填 |
-| `WEB_ROOT` | `/opt/1panel/www/sites/<域名>/index` | 静态同步目标 |
-| `PG_CONTAINER` | 空=自动探测 | 指定 1Panel PG 容器名可跳过探测 |
-| `BACKUP_DIR` / `BACKUP_KEEP_DAYS` | `/var/backups/botc` / `14` | 备份脚本用 |
+| 键                                | 值                                           | 说明                                                 |
+| --------------------------------- | -------------------------------------------- | ---------------------------------------------------- |
+| `DATABASE_URL`                    | `postgres://botc:<口令>@127.0.0.1:5432/botc` | 口令特殊字符必须百分号编码                           |
+| `SESSION_SECRET`                  | `openssl rand -hex 32`                       | 安装时自动生成                                       |
+| `PUBLIC_ORIGIN`                   | `https://botc.example.com`                   | 与证书域名、备案一致                                 |
+| `HOST` / `PORT`                   | `127.0.0.1` / `8080`                         | 只绑回环                                             |
+| `TRUST_PROXY`                     | `true`                                       | 取反代后的真实 IP（限流/审计）；**没有反代时不要开** |
+| `ICP_NUMBER`                      | `京ICP备...`                                 | 留空页脚不渲染，境内上线必填                         |
+| `WEB_ROOT`                        | `/opt/1panel/www/sites/<域名>/index`         | 静态同步目标                                         |
+| `PG_CONTAINER`                    | 空=自动探测                                  | 指定 1Panel PG 容器名可跳过探测                      |
+| `BACKUP_DIR` / `BACKUP_KEEP_DAYS` | `/var/backups/botc` / `14`                   | 备份脚本用                                           |
 
 改完 `.env` 后 `sudo systemctl restart botc-api`（应用不热读配置）。
 
@@ -181,6 +185,7 @@ sudo bash /opt/botc/infra/native/install.sh --static-only
    ```
 
    看不到就说明站点目录不在容器挂载内：在面板里改用默认站点目录，或把 `WEB_ROOT` 指到已挂载的目录后再跑 `install.sh --static-only`。
+
 5. **静态资源同步**：`install.sh` / `upgrade.sh` 会把 `apps/web/dist` 同步到 `WEB_ROOT`（带 hash 的 `assets/` 先写、`index.html` 后写，并清理旧 hash 文件）。
 
 ## 6. 验收
@@ -237,7 +242,8 @@ sudo mkdir -p /tmp/botc-src-<新版> && sudo tar xzf /tmp/botc-new.tar.gz -C /tm
 sudo bash /opt/botc/infra/native/upgrade.sh --source /tmp/botc-src-<新版> --version <新版>
 ```
 
-顺序：**备份数据库 → 快照当前 dist → 同步源码（保留 `.env`）→ `pnpm install --frozen-lockfile` → `pnpm build` → 迁移 → 重启 → `/healthz`**。
+顺序：**备份数据库 → 快照当前 dist → 同步源码（保留 `.env`）→ `pnpm install --frozen-lockfile` → `pnpm build` → 版本闸门与迁移 → 重启 → `/healthz`**。
+数据库非基准版本（如 18.7）且没有放行记录时，会在迁移前自动跑 `migrate.sh --verify`（独立库验证，生产库不动），不通过就中止升级。
 任一步失败即中止；重启后健康检查失败会自动把 dist 换回上一份快照并重启。上一版按 5 份保留。
 
 ### 8.2 回滚
@@ -256,8 +262,11 @@ sudo bash /opt/botc/infra/native/rollback.sh --to <版本> --yes
 
 ```bash
 sudo bash /opt/botc/infra/native/migrate.sh --check    # 0=已最新，3=有待应用
-sudo bash /opt/botc/infra/native/migrate.sh            # 应用（幂等，advisory lock）
+sudo bash /opt/botc/infra/native/migrate.sh --verify   # 非基准版本（18.7）独立库验证，通过才放行
+sudo bash /opt/botc/infra/native/migrate.sh            # 版本闸门 → 应用迁移（幂等，advisory lock）
 ```
+
+闸门行为：服务端主版本不是 16 且没有 `/opt/botc/.pg-baseline-exception`（或记录的主版本不匹配）时，**直接失败退出（1），不写库**，并提示先 `--verify`。
 
 ## 9. 备份与恢复
 
@@ -286,34 +295,98 @@ sudo bash /opt/botc/infra/native/backup.sh --label pre-change
 
 - 异地：`rsync -a /var/backups/botc/ <备份机>:/backup/botc/`（dump 里含账号哈希，别放公共目录）。
 
-## 10. PostgreSQL 18.7 兼容性
+## 10. 数据库版本与兼容性
 
-| 检查项 | 结论/做法 |
-| --- | --- |
-| 客户端协议 | 应用用 `pg` 8.23（node-postgres），与 PG 18 协议兼容；无需装 libpq |
-| 迁移脚本 | 只用标准 SQL（`bigserial`、`timestamptz`、`text`、索引、`pg_advisory_lock`），无扩展依赖；已在 18.7 实测建表 |
-| 编码/排序 | 库必须 `UTF8`；`ORDER BY` 只用 `text`/`timestamptz`，不受 ICU/glibc 排序规则差异影响 |
-| 备份工具 | `pg_dump` 主版本必须 ≥ 18（低版本会拒绝导出）。本套件默认用容器内 18.x 客户端；宿主机客户端由 `backup.sh` 自动校验 |
-| 连接数 | API 连接池 `max=10`；1Panel PG 默认 `max_connections=100`，单实例足够。多实例部署才需要调大 |
-| 内存参数 | 建议 `shared_buffers=256MB`、`work_mem=8MB`（1Panel 应用「参数」页可改），与 §11 的预算配套 |
-| 时区 | 容器与应用 `TZ=Asia/Shanghai`；表内 `timestamptz` 存 UTC，展示按会话时区 |
-| 升级路径 | PG 18.x 小版本内可直接升级容器；跨大版本需 `pg_upgrade`，本套件不代管，先做 `backup.sh --drill` |
+### 10.1 版本口径（重要）
+
+- **基准版本 = PostgreSQL 16**：CI、Docker 镜像、本地便携库都是 16，迁移与 SQL 以 16 为准。
+- 现有 1Panel **PostgreSQL 18.7 可以复用，但属于"非基准版本"**：必须先在一个**独立库**上跑完全部迁移 + 冒烟验证，通过后才作为 R1 生产库；并在运维记录里标注 **"非基准版本、升级前备份"**（每次升级前 `backup.sh`，PG 小版本变更后重跑验证）。
+- 验证不通过 → 走 §10.3 的**原生 PostgreSQL 16**（PGDG apt，端口 **55433**，不动现有 18 实例）；**不要**再起一个 PG 容器，也**不要**默认新建实例。
+
+### 10.2 非基准版本验证（当前 18.7）
+
+```bash
+sudo bash /opt/botc/infra/native/migrate.sh --verify
+```
+
+脚本做的事（生产库完全不动）：
+
+1. 建临时库 `botc_pgverify_<时间戳>`（用完即删）；
+2. 在临时库上执行**全部**迁移（`dist/migrate.js`）；
+3. 校验 `schema_migrations` 条数 = SQL 文件数，且 `users/scripts/games/seats/events/chats/commands/sessions/auth_events` 九张表齐全；
+4. 在 `127.0.0.1:18091` 起一个**临时 API**（连临时库），验证 `/healthz` 与 `/api/config` 200，然后关掉；
+5. 删除临时库，写入放行记录 `/opt/botc/.pg-baseline-exception`（`major=18`、`server=18.7`、`verified_at`、`verified_by`）。
+
+前置/说明：
+
+- 需要 `botc` 角色有 `CREATEDB`（`ALTER ROLE botc CREATEDB;`），验证完可收回；
+- 18091 被占用时用 `BOTC_VERIFY_PORT=<空闲端口>` 覆盖；
+- 放行记录按**主版本**匹配；PG 18.x 小版本升级後建议重跑一次（记录里的 `server=` 会更新）；
+- **迁移闸门**：`migrate.sh`、`install.sh`、`upgrade.sh` 在迁移前检查服务端主版本——非 16 且没有对应主版本的放行记录时**失败即停（退出码 1，不写库）**，提示先跑 `--verify` 或改用 PG16。
+
+> 实测（沙箱，PostgreSQL 18.7 + Node 22）：6 个迁移全部应用，临时 API `/healthz`、`/api/config` 均 200，临时库已自动清理，放行记录写入成功。
+> 生产库为 18.7 时，请在发布记录里写明：**R1 生产库 = PostgreSQL 18.7（非基准版本，升级前必须备份 + 重跑 --verify）**。
+
+### 10.3 验证失败时的退路：原生 PostgreSQL 16（端口 55433）
+
+不改动 1Panel 的 18 实例（5432 仍归它），只新增一个 PG16 实例：
+
+```bash
+# 1) PGDG 源
+sudo install -d /usr/share/postgresql-common/pgdg
+sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+  | sudo tee /etc/apt/sources.list.d/pgdg.list
+sudo apt-get update && sudo apt-get install -y postgresql-16
+
+# 2) 改端口 55433，只监听回环（不要覆盖 18 实例的 5432）
+sudo sed -i "s/^#\?port = .*/port = 55433/; s/^#\?listen_addresses = .*/listen_addresses = '127.0.0.1'/" \
+  /etc/postgresql/16/main/postgresql.conf
+sudo systemctl enable --now postgresql@16-main
+pg_lsclusters      # 16/main 55433 online；1Panel 的 18 仍在 5432
+
+# 3) 建角色与库（用 PG16 的超级用户 postgres）
+sudo -u postgres psql -p 55433 -c "CREATE ROLE botc LOGIN PASSWORD '<DB_PASSWORD>';"
+sudo -u postgres psql -p 55433 -c "CREATE DATABASE botc OWNER botc ENCODING 'UTF8' TEMPLATE template0;"
+
+# 4) 切换应用连接串（只改端口）
+sudo sed -i 's#@127.0.0.1:5432/#@127.0.0.1:55433/#' /opt/botc/.env
+sudo systemctl restart botc-api
+sudo bash /opt/botc/infra/native/migrate.sh --check   # 应显示 16.x 且"基准版本"
+```
+
+要点：宿主机随 `postgresql-16` 会装好 `pg_dump/psql` 16，`backup.sh` 自动走宿主机客户端（版本与服务端一致）；PG16 实例的备份/监控也归本套件脚本管理，1Panel 里不再新增 PG 应用。
+
+### 10.4 兼容性对照
+
+| 检查项     | 结论/做法                                                                                                            |
+| ---------- | -------------------------------------------------------------------------------------------------------------------- |
+| 基准       | PG 16（CI/镜像/本地）；18.7 复用需 §10.2 验证放行                                                                    |
+| 客户端协议 | 应用用 `pg` 8.23（node-postgres），与 16/18 均兼容；无需装 libpq                                                     |
+| 迁移脚本   | 只用标准 SQL（`bigserial`、`timestamptz`、`text`、索引、`pg_advisory_lock`），无扩展依赖；已在 18.7 实测建表         |
+| 编码/排序  | 库必须 `UTF8`；`ORDER BY` 只用 `text`/`timestamptz`，不受 ICU/glibc 排序规则差异影响                                 |
+| 备份工具   | `pg_dump` 主版本必须 ≥ 服务端（低版本会拒绝导出）。套件优先用容器内 18.x 客户端；宿主机客户端由 `backup.sh` 自动校验 |
+| 连接数     | API 连接池 `max=10`；1Panel PG 默认 `max_connections=100`，单实例足够                                                |
+| 内存参数   | 18.7 建议 `shared_buffers=256MB`、`work_mem=8MB`（1Panel 应用「参数」页可改）；PG16 默认 128MB 也够                  |
+| 时区       | 容器与应用 `TZ=Asia/Shanghai`；表内 `timestamptz` 存 UTC，展示按会话时区                                             |
+| 升级路径   | 同大版本小版本内可原地升级；跨大版本需 `pg_upgrade`，本套件不代管，先 `backup.sh --drill`                            |
 
 体检：
 
 ```bash
 sudo bash /opt/botc/infra/native/migrate.sh --check
 # 服务端版本: 18.7 / 数据库/用户/编码: botc / botc / UTF8 / 已应用: 6 个；待应用: 0 个
+# 版本口径：基准 16 或已有放行记录（放行文件 /opt/botc/.pg-baseline-exception）
 ```
 
 ## 11. 资源限额（约 1.1GB 可用内存）
 
-| 组成 | 典型值 | 上限 | 控制手段 |
-| --- | --- | --- | --- |
-| `botc-api` | 250–380MB | 768MB（`MemoryMax`） | `botc-api.service` + `NODE_OPTIONS=--max-old-space-size=448` |
-| OpenResty | 60–120MB | 面板管理 | 1Panel |
-| PostgreSQL 18.7 | 已占用（含 `shared_buffers`） | 面板管理 | 1Panel 应用参数 |
-| 系统/1Panel | 250–400MB | — | — |
+| 组成                           | 典型值                        | 上限                 | 控制手段                                                     |
+| ------------------------------ | ----------------------------- | -------------------- | ------------------------------------------------------------ |
+| `botc-api`                     | 250–380MB                     | 768MB（`MemoryMax`） | `botc-api.service` + `NODE_OPTIONS=--max-old-space-size=448` |
+| OpenResty                      | 60–120MB                      | 面板管理             | 1Panel                                                       |
+| PostgreSQL 18.7（或原生 PG16） | 已占用（含 `shared_buffers`） | 面板管理 / 系统      | 1Panel 应用参数；PG16 用默认配置                             |
+| 系统/1Panel                    | 250–400MB                     | —                    | —                                                            |
 
 - 预算不够时按顺序降：`MemoryMax=512M` → `NODE_OPTIONS=--max-old-space-size=320` → PG `shared_buffers=128MB`。
 - 查看实际占用：`systemctl show botc-api -p MemoryCurrent -p MemoryMax`、`systemctl status botc-api`。
@@ -332,27 +405,31 @@ sudo bash /opt/botc/infra/native/migrate.sh --check
 
 ## 13. 排障
 
-| 现象 | 排查 |
-| --- | --- |
-| `systemctl start` 失败 | `journalctl -u botc-api -n 80`；常见：`.env` 缺 `DATABASE_URL`、`ExecStart` 的 node 路径不存在（`command -v node` 后重跑 install 的 systemd 段） |
-| `status=203/EXEC` | Node 路径不对或 `/opt/botc/apps/api/dist/index.js` 不存在（没构建） |
-| `status=226/NAMESPACE` / syscall EPERM | 宿主机内核较旧时去掉 `SystemCallFilter=`、`ProtectProc=` 两行再 `daemon-reload` |
-| `healthz` 503 `db:"down"` | PG 容器是否运行、`DATABASE_URL` 端口/口令是否正确、1Panel PG 是否只绑 127.0.0.1 |
-| 页面 502/504 | `curl 127.0.0.1:8080/healthz` 先判定 API；再看 OpenResty error 日志与 `proxy_pass` 端口 |
-| 页面 404（静态） | `WEB_ROOT` 与 1Panel 站点根不一致，或 OpenResty 容器看不到该目录（§5.4），重跑 `--static-only` |
-| WebSocket 握手失败 | 缺 `Upgrade`/`Connection` 头（§5.2）；`proxy_buffering off`；中间还有 CDN 时也要放行 upgrade |
-| 登录后立刻掉线 | `PUBLIC_ORIGIN` 与访问域名不一致 → Cookie `Secure`/Origin 校验失败；改成实际域名 |
-| 登录报"请求来源不被信任" | 同上：`PUBLIC_ORIGIN` 必填且与实际访问 Origin 完全一致（含协议） |
-| 迁移失败 | 报错已回滚到迁移前；修 SQL 后重跑 `migrate.sh`；旧版本 API 仍可服务 |
-| 磁盘满 | `journalctl --vacuum-size=200M`、清理 `/var/backups/botc`、`pnpm store prune` |
-| 构建 OOM（`Killed`） | 加 swap（§1.2）、停掉并发任务、`NODE_OPTIONS=--max-old-space-size=1024 pnpm build` |
+| 现象                                              | 排查                                                                                                                                             |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `systemctl start` 失败                            | `journalctl -u botc-api -n 80`；常见：`.env` 缺 `DATABASE_URL`、`ExecStart` 的 node 路径不存在（`command -v node` 后重跑 install 的 systemd 段） |
+| `status=203/EXEC`                                 | Node 路径不对或 `/opt/botc/apps/api/dist/index.js` 不存在（没构建）                                                                              |
+| `status=226/NAMESPACE` / syscall EPERM            | 宿主机内核较旧时去掉 `SystemCallFilter=`、`ProtectProc=` 两行再 `daemon-reload`                                                                  |
+| `healthz` 503 `db:"down"`                         | PG 容器是否运行、`DATABASE_URL` 端口/口令是否正确、1Panel PG 是否只绑 127.0.0.1                                                                  |
+| 页面 502/504                                      | `curl 127.0.0.1:8080/healthz` 先判定 API；再看 OpenResty error 日志与 `proxy_pass` 端口                                                          |
+| 页面 404（静态）                                  | `WEB_ROOT` 与 1Panel 站点根不一致，或 OpenResty 容器看不到该目录（§5.4），重跑 `--static-only`                                                   |
+| WebSocket 握手失败                                | 缺 `Upgrade`/`Connection` 头（§5.2）；`proxy_buffering off`；中间还有 CDN 时也要放行 upgrade                                                     |
+| 登录后立刻掉线                                    | `PUBLIC_ORIGIN` 与访问域名不一致 → Cookie `Secure`/Origin 校验失败；改成实际域名                                                                 |
+| 登录报"请求来源不被信任"                          | 同上：`PUBLIC_ORIGIN` 必填且与实际访问 Origin 完全一致（含协议）                                                                                 |
+| 迁移失败                                          | 报错已回滚到迁移前；修 SQL 后重跑 `migrate.sh`；旧版本 API 仍可服务                                                                              |
+| `迁移前检查失败：当前 PostgreSQL 18.x，基准是 16` | 非基准版本未放行：跑 `migrate.sh --verify`（需要 `CREATEDB`），通过后写 `/opt/botc/.pg-baseline-exception`；仍不通过改走 §10.3 的 PG16           |
+| `--verify` 建临时库失败                           | `ALTER ROLE botc CREATEDB;` 后重试；或临时用超级用户跑，验证完收回权限                                                                           |
+| `--verify` 端口占用                               | `BOTC_VERIFY_PORT=18095 sudo -E bash .../migrate.sh --verify`                                                                                    |
+| 磁盘满                                            | `journalctl --vacuum-size=200M`、清理 `/var/backups/botc`、`pnpm store prune`                                                                    |
+| 构建 OOM（`Killed`）                              | 加 swap（§1.2）、停掉并发任务、`NODE_OPTIONS=--max-old-space-size=1024 pnpm build`                                                               |
 
 ## 14. 已知限制与未验证项
 
-- **未在真实服务器执行**：套件在沙箱（Debian 13 + Node 22 + 真实 PostgreSQL 18.7）完成了依赖安装、构建、迁移、API 启动、`/healthz`、备份/恢复演练与脚本静态检查；**systemd 单元未在真机启动过**、`1Panel` 站点/证书/两层反代 WebSocket 未实测（见 §6 验收项，需在服务器逐条跑）。
+- **未在真实服务器执行**：套件在沙箱（Debian 13 + Node 22 + 真实 PostgreSQL **18.7**）完成了依赖安装、构建、迁移、`--verify` 独立库验证（临时库全量迁移 + 临时 API 冒烟 + 自动清理 + 放行记录）、API 回环启动、`/healthz`、静态同步、备份与 `--drill` 恢复演练、快照/回滚产物恢复、`bash -n`/`shellcheck`/`systemd-analyze verify`；**systemd 单元未在真机启动过**、`1Panel` 站点/证书/两层反代 WebSocket 未实测、**PG16 原生安装路径（§10.3）未执行过**（见 §6 验收项，需在服务器逐条跑）。
+- 生产库若最终用 18.7：它是**非基准版本**，需在发布记录里标注"升级前备份 + 重跑 `--verify`"；PG 18.x 小版本升级后放行记录按主版本仍然匹配，但语义上应重新验证。
 - 静态资源同步是"先 assets 后 index.html + 清理旧 hash"，不是原子切换；发布瞬间可能有个别用户拿到旧 index 指向已删除的 asset（刷新即恢复）。
 - 单实例、重启有 2–10 秒不可用（`TimeoutStopSec=30`，优雅关闭）；不做蓝绿/多实例。
 - 回滚只回构建产物；源码要一起回需重新 `upgrade.sh`。
 - 备份保留在本机目录，异地复制需自行配 rsync/对象存储；未内置异地校验。
 - 1Panel 的 OpenResty 容器挂载路径随版本可能不同，`WEB_ROOT` 需按 §5.4 实测确认。
-- `--drill` 需要 `botc` 角色具备 `CREATEDB`；生产默认未授予。
+- `--drill` 与 `--verify` 都需要 `botc` 角色具备 `CREATEDB`；生产默认未授予。

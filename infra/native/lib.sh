@@ -64,7 +64,8 @@ require_env_file() {
 
 env_get() {
   local key="$1" fallback="${2:-}" value
-  value="$(grep -E "^${key}=" "${ENV_FILE}" 2>/dev/null | tail -n 1 | cut -d= -f2-)"
+  # 注意 || true：键不存在时 grep 返回 1，set -e/pipefail 下不能让它中断脚本
+  value="$(grep -E "^${key}=" "${ENV_FILE}" 2>/dev/null | tail -n 1 | cut -d= -f2- || true)"
   printf '%s' "${value:-${fallback}}"
 }
 
@@ -184,7 +185,8 @@ sync_source() {
   local excludes=(
     --exclude=.git --exclude=node_modules --exclude=.dev --exclude=dist
     --exclude=coverage --exclude=.env --exclude=.env.local --exclude=.env.development
-    --exclude=.releases --exclude='*.log'
+    --exclude=.releases --exclude=.pg-baseline-exception --exclude=.deploy.lock
+    --exclude='.pg-verify-api.log' --exclude='*.log'
   )
   if command -v rsync >/dev/null 2>&1; then
     rsync -a --delete "${excludes[@]}" "${src}/" "${APP_DIR}/"
@@ -194,7 +196,8 @@ sync_source() {
       --exclude=./.git --exclude=./node_modules --exclude=./.dev --exclude=./dist \
       --exclude=./apps/api/dist --exclude=./apps/web/dist --exclude=./coverage \
       --exclude=./.env --exclude=./.env.local --exclude=./.env.development \
-      --exclude=./.releases --exclude='*.log' . |
+      --exclude=./.releases --exclude=./.pg-baseline-exception --exclude=./.deploy.lock \
+      --exclude=./.pg-verify-api.log --exclude='*.log' . |
       tar -C "${APP_DIR}" -xf -
   fi
   # 格外保护：任何情况下都不要让 .env 被源目录内容覆盖
@@ -442,14 +445,20 @@ pg_run() {
 
 # 服务端主版本（供 pg_dump 版本兼容守卫与迁移脚本打印）
 pg_server_version() {
-  DATABASE_URL="$(env_get DATABASE_URL)" node --input-type=module -e '
-    import pg from "pg";
-    const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
-    await c.connect();
-    const r = await c.query("show server_version");
-    await c.end();
-    process.stdout.write(r.rows[0].server_version + "\n");
-  '
+  local uri="${DATABASE_URL:-$(env_get DATABASE_URL)}"
+  [[ -n "${uri}" ]] || return 1
+  # 必须在 apps/api 下执行：用应用自带的 pg 驱动，不依赖宿主机 psql
+  (
+    cd "${API_DIR}" 2>/dev/null || exit 1
+    DATABASE_URL="${uri}" node --input-type=module -e '
+      import pg from "pg";
+      const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+      await c.connect();
+      const r = await c.query("show server_version");
+      await c.end();
+      process.stdout.write(r.rows[0].server_version + "\n");
+    '
+  )
 }
 
 pg_guard_client_version() {
@@ -461,4 +470,43 @@ pg_guard_client_version() {
     die "宿主机 pg_dump ${client_major} 低于服务端 ${server}，pg_dump 会拒绝执行。
   改用容器内客户端：在 .env 设 PG_CONTAINER=<1Panel PG 容器名>，或升级 postgresql-client。"
   fi
+}
+
+# ---------------------------------------------------------------------------
+# 数据库版本口径（v2 补充）：
+#   基准 = PostgreSQL 16（CI、镜像、本地便携库都是 16）。
+#   非基准（如 1Panel 现有 18.7）只有在独立库上跑完"全量迁移 + 冒烟"并通过后，
+#   才允许作为 R1 生产库；放行证据写到 ${PG_EXCEPTION_MARKER}。
+#   迁移前必须过这道闸，未放行一律失败即停。
+# ---------------------------------------------------------------------------
+PG_BASELINE_MAJOR="${BOTC_PG_BASELINE_MAJOR:-16}"
+PG_EXCEPTION_MARKER="${APP_DIR}/.pg-baseline-exception"
+
+pg_baseline_ok() {
+  local version major
+  version="$(pg_server_version 2>/dev/null)" || return 2
+  major="${version%%.*}"
+  [[ "${major}" == "${PG_BASELINE_MAJOR}" ]] && return 0
+  [[ -f "${PG_EXCEPTION_MARKER}" ]] && grep -qx "major=${major}" "${PG_EXCEPTION_MARKER}" && return 0
+  return 1
+}
+
+pg_baseline_gate() {
+  local version major verified_at
+  version="$(pg_server_version)" || die "迁移前检查失败：连不上数据库（检查 DATABASE_URL / PG 容器状态）"
+  major="${version%%.*}"
+  if [[ "${major}" == "${PG_BASELINE_MAJOR}" ]]; then
+    log "迁移前检查：PostgreSQL ${version}（基准版本，放行）"
+    return 0
+  fi
+  verified_at="$(grep -m1 '^verified_at=' "${PG_EXCEPTION_MARKER}" 2>/dev/null || true)"
+  verified_at="${verified_at#verified_at=}"
+  if [[ -f "${PG_EXCEPTION_MARKER}" ]] && grep -qx "major=${major}" "${PG_EXCEPTION_MARKER}"; then
+    log "迁移前检查：PostgreSQL ${version} 非基准版本，已通过兼容性验证（${verified_at:-时间未知}），放行"
+    return 0
+  fi
+  die "迁移前检查失败：当前 PostgreSQL ${version}，基准是 ${PG_BASELINE_MAJOR}，且没有 ${major} 的兼容性放行记录。
+  非基准版本必须先验证（在独立库上全量迁移 + 冒烟，不动生产库）：
+    sudo bash ${NATIVE_DIR}/migrate.sh --verify
+  验证不通过时改用原生 PostgreSQL 16（PGDG apt，端口 55433，不动现有 18 实例），见 README §10。"
 }

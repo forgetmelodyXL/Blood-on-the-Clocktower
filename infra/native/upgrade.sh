@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# 升级：发布前备份 → 快照当前产物 → 同步源码 → 依赖/构建 → 迁移 → 重启 → 校验
+# 升级：发布前备份 → 快照当前产物 → 同步源码 → 依赖/构建 → 版本闸门+迁移 → 重启 → 校验
 #       失败自动回滚到上一份构建产物（数据库不回滚：迁移只做向后兼容变更）
 #
 # 用法：
@@ -83,9 +83,14 @@ if ((SKIP_BUILD == 0)); then
   install_deps
   build_app
 
-  log "=== 5/6 数据库迁移 ==="
+  log "=== 5/6 数据库迁移（含版本口径闸门） ==="
   app_env
-  run_as_user env HOME="${APP_DIR}" bash -c "cd '${API_DIR}' && node dist/migrate.js" ||
+  if ! pg_baseline_ok; then
+    warn "当前 PostgreSQL 非基准版本（16）且未放行：先在独立库验证（生产库不动）"
+    bash "${NATIVE_DIR}/migrate.sh" --verify ||
+      die "数据库版本验证未通过：已中止升级，旧版本仍在服务；请按 README §10 改用原生 PG16"
+  fi
+  bash "${NATIVE_DIR}/migrate.sh" ||
     die "迁移失败：已中止，服务仍是旧版本；数据库处于迁移前状态"
 else
   warn "跳过依赖/构建/迁移（--skip-build）"

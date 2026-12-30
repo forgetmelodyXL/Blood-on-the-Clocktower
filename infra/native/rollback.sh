@@ -44,7 +44,7 @@ if ((LIST == 1)); then
   printf '%-24s %-24s %s\n' "版本" "创建时间" "备注"
   while IFS= read -r v; do
     [[ -n "${v}" ]] || continue
-    created="$(sed -n 's/^created=//p' "${RELEASES_DIR}/${v}/RELEASE" 2>/dev/null)"
+    created="$(sed -n 's/^created=//p' "${RELEASES_DIR}/${v}/RELEASE" 2>/dev/null || true)"
     note=""
     if [[ "${v}" == "${CUR}" ]]; then note="← 当前"; fi
     if [[ "${v}" == "${PREV}" ]]; then note="${note} (上一版)"; fi

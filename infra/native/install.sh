@@ -167,8 +167,13 @@ if ((SKIP_BUILD == 0)); then
   mkdir -p "${RELEASES_DIR}"
   VERSION="${VERSION:-$(git -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || date +%Y%m%d-%H%M%S)}"
   app_env
-  log "执行数据库迁移（PG 服务端版本见下方输出）"
-  run_as_user env HOME="${APP_DIR}" bash -c "cd '${API_DIR}' && node dist/migrate.js"
+  # 版本口径：基准是 PG16；非基准（如 1Panel 现有 18.7）先在独立库全量迁移 + 冒烟，失败即停
+  if ! pg_baseline_ok; then
+    warn "当前 PostgreSQL 不是基准版本（16）或尚未放行：先做独立库验证"
+    bash "${NATIVE_DIR}/migrate.sh" --verify ||
+      die "数据库版本验证未通过：请改用原生 PostgreSQL 16（PGDG apt，端口 55433），见 README §10"
+  fi
+  bash "${NATIVE_DIR}/migrate.sh"
   chown -R "${APP_USER}:${APP_USER}" "${API_DIST}" "${WEB_DIST}"
 else
   warn "跳过依赖/构建/迁移（--skip-build）"
