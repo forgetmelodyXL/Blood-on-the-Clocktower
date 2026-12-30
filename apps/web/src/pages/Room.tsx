@@ -30,6 +30,7 @@ interface Props {
   onSend: (channel: string, text: string) => Promise<{ ok: boolean; code?: string }>;
   onExport: (reveal: boolean) => void;
   onSwitchScript: (id: string) => void;
+  onOpenLog: () => void;
 }
 
 /** 房内分发：等待厅 / 说书人 / 玩家 / 旁观四套 shell，设置抽屉共用。 */
@@ -48,6 +49,7 @@ export function Room({
   onSend,
   onExport,
   onSwitchScript,
+  onOpenLog,
 }: Props) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [scripts, setScripts] = useState<api.ScriptSummary[]>([]);
@@ -67,6 +69,7 @@ export function Room({
     onRetry,
     onLeave,
     onOpenSettings: () => setSettingsOpen(true),
+    onOpenLog,
   };
   const shared = { busy, offline, liveMessages, chrome, onCommand, onSend, onExport };
 

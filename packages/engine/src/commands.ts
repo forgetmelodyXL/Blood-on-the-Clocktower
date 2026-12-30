@@ -4,6 +4,7 @@ import {
   engineError,
   officialRatio,
   parseChannelId,
+  seatVisibility,
   seatsVisibility,
   type EngineError,
   type GameEvent,
@@ -322,10 +323,35 @@ function advanceNight(
       { stepId: step.id, roleId: step.roleId, seatIndex: step.seatIndex, note },
       'st',
     );
+    // §2.5 I4：信息单播给该座位，同时是玩家日志里"我收到的夜间信息"的唯一来源（D44）。
+    const info = note?.trim();
+    if (step.seatIndex !== null) {
+      // 唤醒只给该座位（D46）：不带角色/步骤名，日志侧与 NightInfoDelivered 去重。
+      emit(
+        'PlayerWoken',
+        { seat: step.seatIndex, night: step.night },
+        seatVisibility(step.seatIndex),
+      );
+      if (info) {
+        emit(
+          'NightInfoDelivered',
+          { seat: step.seatIndex, text: info },
+          seatVisibility(step.seatIndex),
+        );
+      }
+    }
   }
   if (!state.nightQueue.some((item) => item.status === 'pending')) {
     setPhase(state, 'dawn', ctx, emit);
   }
+  return null;
+}
+
+/** D47：ST 专属终态，任意非 ended 阶段可执行；不可逆，结束后全只读。 */
+function endGame(state: GameTruth, ctx: ActorContext, emit: Emit): EngineError | null {
+  if (!isStoryteller(state, ctx)) return fail('AUTH_FORBIDDEN', '只有说书人可以结束对局');
+  setPhase(state, 'ended', ctx, emit);
+  emit('GameEnded', { endedBy: ctx.userId, endedAt: ctx.now }, 'public');
   return null;
 }
 
@@ -685,7 +711,7 @@ function acceptWhisper(
       state,
       whisper,
       'open',
-      `${whisper.a} 号与 ${whisper.b} 号开始耳语`,
+      `${whisper.a} 号与 ${whisper.b} 号开始私聊`,
       ctx.now,
       emit,
     );
@@ -753,7 +779,7 @@ function endWhisper(
       state,
       whisper,
       'closed',
-      `${whisper.a} 号与 ${whisper.b} 号的耳语结束`,
+      `${whisper.a} 号与 ${whisper.b} 号的私聊结束`,
       ctx.now,
       emit,
     );
@@ -869,7 +895,15 @@ function acknowledgeRole(state: GameTruth, ctx: ActorContext, emit: Emit): Engin
 
 /** 命令 → 校验 → 纯函数状态变更 → 事件。失败时不产生任何事件。 */
 export function apply(truth: GameTruth, command: ParsedCommand, ctx: ActorContext): EngineResult {
-  if (truth.phase === 'ended') return { ok: false, error: fail('GAME_ENDED', '对局已结束') };
+  if (truth.phase === 'ended') {
+    return {
+      ok: false,
+      error:
+        command.type === 'game.end'
+          ? fail('GAME_ALREADY_ENDED', '对局已经结束')
+          : fail('GAME_ENDED', '对局已结束，只能查看'),
+    };
+  }
 
   const state = structuredClone(truth);
   sweepWhispers(state, ctx.now);
@@ -898,6 +932,9 @@ export function apply(truth: GameTruth, command: ParsedCommand, ctx: ActorContex
       break;
     case 'phase.advance':
       error = advancePhase(state, ctx, emit);
+      break;
+    case 'game.end':
+      error = endGame(state, ctx, emit);
       break;
     case 'nomination.make':
       error = makeNomination(state, command, ctx, emit);

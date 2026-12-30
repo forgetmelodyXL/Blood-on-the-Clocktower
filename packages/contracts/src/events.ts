@@ -7,7 +7,6 @@ import type {
   TimerKind,
   Token,
   VoteKind,
-  Winner,
 } from './domain';
 import type { ChannelId } from './channels';
 
@@ -44,6 +43,8 @@ export const EVENT_TYPES = [
   'PhaseChanged',
   'NightQueueBuilt',
   'NightStepResolved',
+  'NightInfoDelivered',
+  'PlayerWoken',
   'NominationMade',
   'VoteCast',
   'NominationResolved',
@@ -90,6 +91,16 @@ export interface EventPayloads {
     seatIndex: number | null;
     note: string | null;
   };
+  /**
+   * 夜间信息（§2.5 I4）：单播给该座位，并作为玩家个人日志"我收到的夜间信息"的**唯一载体**（D44）。
+   * 说书人推进夜序时录入原文即发出；说书人另在 `dm:st` 手打的内容不重复生成日志条目。
+   */
+  NightInfoDelivered: { seat: number; text: string };
+  /**
+   * 玩家被唤醒但无信息（D46）：`NightStepResolved` 是 ST 专属，不能放宽它的可见性，
+   * 否则玩家会在实时事件流里收到 ST 载荷。本事件只带座位与夜序，不含角色与步骤名。
+   */
+  PlayerWoken: { seat: number; night: number };
   NominationMade: {
     nominationId: string;
     nominatorSeat: number;
@@ -139,7 +150,8 @@ export interface EventPayloads {
   /** 计时器只落绝对截止时间；阶段切换由 `PhaseChanged` 隐式清空，不额外发事件。 */
   TimerSet: { kind: TimerKind; endsAt: number };
   TimerCleared: { reason: 'manual' | 'phase' };
-  GameEnded: { winner: Winner };
+  /** 终态由 ST 主动结束（D47），不可逆；R1 不做胜负自动判定。 */
+  GameEnded: { endedBy: string; endedAt: number };
 }
 
 /** 编译期保证 `EVENT_TYPES` 与 `EventPayloads` 键集完全一致。 */

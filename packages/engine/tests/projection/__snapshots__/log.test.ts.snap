@@ -1,0 +1,17 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`对局日志投影（§2.18 / D37 / D38） > 日志 DTO 键集合基线（新增字段即失败） 1`] = `
+[
+  "actorSeat",
+  "channel",
+  "day",
+  "id",
+  "kind",
+  "mine",
+  "phase",
+  "refs",
+  "seq",
+  "text",
+  "ts",
+]
+`;

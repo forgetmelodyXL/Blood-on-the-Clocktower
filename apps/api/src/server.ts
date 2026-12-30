@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   ERROR_STATUS,
   GameSettingsSchema,
+  LogQuerySchema,
   type EngineError,
   type GameEvent,
   type ServerEventEnvelope,
@@ -785,6 +786,12 @@ export async function buildServer(options: {
     return { ok: true, user: publicUser(user) };
   });
 
+  app.get('/api/games', async (request) => {
+    // 大厅默认只列进行中（D47）；`status=all` 用于历史局入口。
+    const query = request.query as { status?: string };
+    return { ok: true, games: await store.listGames(query.status === 'all') };
+  });
+
   app.post('/api/games', async (request, reply) => {
     const parsed = CreateBody.safeParse(request.body);
     if (!parsed.success) {
@@ -896,6 +903,25 @@ export async function buildServer(options: {
     );
     if (!outcome.ok) return fail(reply, outcome.error);
     return { ok: true, messages: outcome.messages, hasMore: outcome.hasMore };
+  });
+
+  /**
+   * 对局日志（§2.18 / D37）：只读合并 `events` + `chats`，可见性与正文都由 `projectLog` 决定。
+   * `:id` 兼容房间码，支撑 `/g/:roomCode/log` 深链。
+   */
+  app.get('/api/games/:id/log', async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const parsed = LogQuerySchema.safeParse(request.query);
+    if (!parsed.success) {
+      return reply
+        .code(400)
+        .send({ ok: false, error: { code: 'INVALID_COMMAND', message: '查询参数不合法' } });
+    }
+    const { id } = request.params as { id: string };
+    const outcome = await store.log(id, user, parsed.data);
+    if (!outcome.ok) return fail(reply, outcome.error);
+    return { ok: true, ...outcome.page };
   });
 
   app.post('/api/games/:id/seat', async (request, reply) => {

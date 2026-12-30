@@ -214,8 +214,8 @@ describe('耳语系统消息与投影', () => {
     state = must(state, 'p1', 'nomination.make', { nominee: 3 });
     const system = state.chats.filter((message) => message.system);
     expect(system.map((message) => message.text)).toEqual([
-      '1 号与 2 号开始耳语',
-      '1 号与 2 号的耳语结束',
+      '1 号与 2 号开始私聊',
+      '1 号与 2 号的私聊结束',
     ]);
   });
 
@@ -286,7 +286,7 @@ describe('复盘中的聊天正文口径', () => {
     const review = buildReview(fixture(false), testScript, [], { reveal: false });
     const visible = review.chat.filter((item) => item.text !== null);
     expect(visible.map((item) => item.text).sort()).toEqual(
-      ['公开消息', '公告', '1 号与 2 号开始耳语'].sort(),
+      ['公开消息', '公告', '1 号与 2 号开始私聊'].sort(),
     );
     const masked = review.chat.filter((item) => item.masked);
     // 与说书人的私聊即使关系公开也折叠成 `dm`，不暴露"谁私下找过说书人"。

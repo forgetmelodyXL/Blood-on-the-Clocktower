@@ -49,13 +49,21 @@ exports[`事件越权基线（全部事件类型） > 每种事件的载荷键�
   },
   "GameEnded": {
     "keys": [
-      "winner",
-      ".winner.reason",
-      ".winner.reason",
-      ".winner.team",
-      ".winner.team",
+      "endedAt",
+      ".endedAt",
+      "endedBy",
+      ".endedBy",
     ],
     "visibility": "public",
+  },
+  "NightInfoDelivered": {
+    "keys": [
+      "seat",
+      ".seat",
+      "text",
+      ".text",
+    ],
+    "visibility": "seat:1",
   },
   "NightQueueBuilt": {
     "keys": [
@@ -122,6 +130,15 @@ exports[`事件越权基线（全部事件类型） > 每种事件的载荷键�
       ".phase",
     ],
     "visibility": "public",
+  },
+  "PlayerWoken": {
+    "keys": [
+      "night",
+      ".night",
+      "seat",
+      ".seat",
+    ],
+    "visibility": "seat:1",
   },
   "PublicChatCleared": {
     "keys": [

@@ -104,7 +104,7 @@ export function closeWhispers(
         state,
         whisper,
         'closed',
-        `${whisper.a} 号与 ${whisper.b} 号的耳语结束`,
+        `${whisper.a} 号与 ${whisper.b} 号的私聊结束`,
         now,
         emit,
       );

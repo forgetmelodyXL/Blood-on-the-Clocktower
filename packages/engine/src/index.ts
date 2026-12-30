@@ -12,6 +12,26 @@ export {
 export type { ProjectContext } from './project';
 export { canReceiveEvent, assertEventPayloadSafe } from './visibility';
 export { buildReview } from './review';
+export {
+  isVisibleTo,
+  canReadLog,
+  logSummary,
+  projectLog,
+  projectEventRow,
+  projectChatRow,
+  logContextOf,
+  checkpointsOf,
+  sortLogEntries,
+  matchesQuery,
+  logSourcePositions,
+  canReadLogChannel,
+  encodeLogCursor,
+  decodeLogCursor,
+  selectLogPage,
+  countLogSince,
+  assertLogSafe,
+} from './log';
+export type { LogSummary, RawLogInput, LogContext, LogCheckpoint, LogSourcePositions } from './log';
 export { planChannels } from './channels';
 export type { ViewerKind } from './channels';
 export {

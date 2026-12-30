@@ -126,7 +126,7 @@ test('P0 界面：双视角 / 座位角标 / 夜序 / 实时计票 / 频道 / �
   await expect(p2page.getByTestId('invite-countdown')).toContainText('00:');
   await p2page.getByTestId('invite-accept-1').click();
   await expect(p1.page.getByTestId('whisper-bar')).toBeVisible();
-  await expect(p1.page.getByTestId('chat-messages')).toContainText('开始耳语');
+  await expect(p1.page.getByTestId('chat-messages')).toContainText('开始私聊');
   await expect(p1.page.locator('[data-testid="seat-2"] .flag-whisper')).toBeVisible();
   await p1.page.getByTestId('whisper-bar').getByRole('button', { name: '结束' }).click();
   await expect(p1.page.getByTestId('whisper-bar')).toHaveCount(0);
@@ -183,6 +183,33 @@ test('P0 界面：双视角 / 座位角标 / 夜序 / 实时计票 / 频道 / �
   await expect(p1.page.getByTestId('review-export')).toBeVisible();
   await expect(st.page.getByTestId('review-export-reveal')).toContainText('仅说书人');
 
+  // 对局日志（§2.18）：顶栏进入只读回看页，按天分组；玩家负载不含真值。
+  await p1.page.getByTestId('open-log').click();
+  await expect(p1.page.getByTestId('log-page')).toBeVisible();
+  await expect(p1.page.getByTestId('log-page')).toContainText('对局日志');
+  await expect(p1.page.getByTestId('log-entry').first()).toBeVisible();
+  await expect(p1.page.getByTestId('log-kind-chat')).toBeVisible();
+  await expect(p1.page.getByTestId('log-kind-action')).toBeVisible();
+  await expect(p1.page.locator('.log-day-h').first()).toContainText(/开局前|第 \d+ 天/);
+  expect(await p1.page.content()).not.toContain('nightQueue');
+  expect(await p1.page.content()).not.toContain('trueRole');
+  await p1.page.getByTestId('log-back').click();
+  await expect(p1.page.getByTestId('chat')).toBeVisible();
+
+  // 说书人日志为全量：身份类条目带"身份"徽标。
+  await st.page.getByTestId('open-log').click();
+  await expect(st.page.getByTestId('log-page')).toContainText('说书人 · 全量');
+  await expect(st.page.getByTestId('log-identity').first()).toBeVisible();
+  await st.page.getByTestId('log-back').click();
+  await expect(st.page.getByTestId('grimoire')).toBeVisible();
+
+  // 深链：/g/:roomCode/log 无房内快照也能打开；返回落到游戏大厅（带房间码）。
+  await p2page.goto(`/g/${roomCode}/log`);
+  await expect(p2page.getByTestId('log-page')).toBeVisible();
+  await expect(p2page.getByTestId('log-entry').first()).toBeVisible();
+  await p2page.getByTestId('log-back').click();
+  await expect(p2page.getByTestId('join-room')).toBeVisible();
+
   // 430px：顶栏只留房间码/阶段/菜单，阶段操作收进底部条 + 抽屉。
   await p1.page.setViewportSize({ width: 430, height: 900 });
   await expect(p1.page.locator('.brand')).toBeHidden();
@@ -219,9 +246,53 @@ test('hidden 耳语：第三方看不到耳语系统消息', async ({ browser })
   await p1.page.getByTestId('whisper-invite').click();
   await p2.page.getByTestId('invite-accept-1').click();
   await expect(p1.page.getByTestId('whisper-bar')).toBeVisible();
-  await expect(p1.page.getByTestId('chat-messages')).not.toContainText('开始耳语');
+  await expect(p1.page.getByTestId('chat-messages')).not.toContainText('开始私聊');
 
   for (const context of [st.context, p1.context, p2.context]) {
+    await context.close();
+  }
+});
+
+test('结束对局：ST 专属终态，结束后非参与者可查看日志、写命令被拒（D47）', async ({ browser }) => {
+  const st = await openStoryteller(browser, '说书人');
+  await st.page.getByTestId('test-room').check();
+  const roomCode = await createRoom(st.page);
+  const p1 = await joinRoom(browser, roomCode, '玩家甲', 1);
+
+  // 命令通途按 gameId 寻址：从大厅列表拿一次 id（房间码只在读接口上兼容）。
+  const list = await st.page.request.get('/api/games');
+  const { games } = (await list.json()) as {
+    games: Array<{ gameId: string; roomCode: string }>;
+  };
+  const gameId = games.find((game) => game.roomCode === roomCode)?.gameId;
+  expect(gameId).toBeTruthy();
+
+  const ended = await st.page.request.post(`/api/games/${gameId}/commands`, {
+    data: { id: 'e2e-end-1', type: 'game.end', payload: {} },
+  });
+  expect(ended.ok()).toBeTruthy();
+
+  // 结束后写命令一律 409（GAME_ENDED）。
+  const rejected = await st.page.request.post(`/api/games/${gameId}/commands`, {
+    data: {
+      id: 'e2e-end-2',
+      type: 'chat.send',
+      payload: { channel: 'public', text: '还能说吗' },
+    },
+  });
+  expect(rejected.status()).toBe(409);
+
+  // 非参与者（另一个登录用户）打开日志页：可读公共条目，不出现 403 卡。
+  // 用游客会话而不是注册账号：注册有「每 IP 5 次/小时」限流，整条 e2e 不该消耗额度。
+  const outsider = await browser.newContext();
+  const guest = await outsider.request.post('/api/session', { data: { nickname: '路人' } });
+  expect(guest.ok()).toBeTruthy();
+  const page = await outsider.newPage();
+  await page.goto(`/g/${roomCode}/log`);
+  await expect(page.getByTestId('log-entry').first()).toBeVisible();
+  await expect(page.getByTestId('log-forbidden')).toHaveCount(0);
+
+  for (const context of [st.context, p1.context, outsider]) {
     await context.close();
   }
 });
@@ -309,6 +380,24 @@ test('响应式矩阵：三档塌陷 / 无横向溢出 / 底部条安全区 / �
       // A：无横向溢出
       expect(await horizontalOverflow(st.page)).toEqual([]);
       expect(await horizontalOverflow(p1.page)).toEqual([]);
+
+      // 日志页（§2.18）：窄屏整页无横向溢出，筛选触控 ≥44，可返回房内。
+      if (row.tier === 'T0') {
+        await p1.page.getByTestId('open-log').click();
+        await expect(p1.page.getByTestId('log-page')).toBeVisible();
+        await expect(p1.page.getByTestId('log-kind-mine')).toBeVisible();
+        const logOverflow = await p1.page.evaluate(() =>
+          [document.scrollingElement!, document.querySelector('.log-scroll')!]
+            .map((node) => node.scrollWidth - node.clientWidth)
+            .filter((delta) => delta > 0),
+        );
+        expect(logOverflow).toEqual([]);
+        expect(
+          (await p1.page.getByTestId('log-kind-all').boundingBox())!.height,
+        ).toBeGreaterThanOrEqual(44);
+        await p1.page.getByTestId('log-back').click();
+        await expect(p1.page.getByTestId('chat')).toBeVisible();
+      }
 
       const strip = st.page.getByTestId('seat-strip');
       const center = st.page.getByTestId('center');

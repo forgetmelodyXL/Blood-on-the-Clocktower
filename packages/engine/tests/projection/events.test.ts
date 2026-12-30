@@ -46,6 +46,8 @@ const FIXTURES: { [K in EventType]: EventPayloads[K] } = {
     ],
   },
   NightStepResolved: { stepId: 'step-1', roleId: 'washerwoman', seatIndex: 1, note: null },
+  NightInfoDelivered: { seat: 1, text: '你看到两个玩家中有一个是间谍' },
+  PlayerWoken: { seat: 1, night: 1 },
   NominationMade: {
     nominationId: 'n1',
     nominatorSeat: 1,
@@ -71,7 +73,7 @@ const FIXTURES: { [K in EventType]: EventPayloads[K] } = {
   SettingsUpdated: { settings: DEFAULT_GAME_SETTINGS },
   TimerSet: { kind: 'discussion', endsAt: 1_000 },
   TimerCleared: { reason: 'manual' },
-  GameEnded: { winner: { team: 'good', reason: '恶魔死亡' } },
+  GameEnded: { endedBy: 'st-user', endedAt: 1_000 },
 };
 
 /** 每种事件在本局中的标准可见范围（事件可能按上下文升级/降级，但基线固定）。 */
@@ -85,6 +87,8 @@ const CANONICAL_VISIBILITY: { [K in EventType]: EventVisibility } = {
   PhaseChanged: 'public',
   NightQueueBuilt: 'st',
   NightStepResolved: 'st',
+  NightInfoDelivered: 'seat:1',
+  PlayerWoken: 'seat:1',
   NominationMade: 'public',
   VoteCast: 'public',
   NominationResolved: 'public',

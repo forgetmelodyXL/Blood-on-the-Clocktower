@@ -15,6 +15,7 @@ export function RoomTopBar({ view, chrome }: { view: GameView; chrome: Chrome })
       view={view.me.view}
       seat={view.me.seat}
       onOpenSettings={chrome.onOpenSettings}
+      onOpenLog={chrome.onOpenLog}
       onLeave={chrome.onLeave}
       onRetry={chrome.onRetry}
     />

@@ -7,3 +7,4 @@ export * from './views';
 export * from './script';
 export * from './composition';
 export * from './review';
+export * from './log';

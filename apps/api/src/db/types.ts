@@ -56,9 +56,20 @@ export interface ChatPage {
   after: number | null;
 }
 
+/** 日志页按源翻页的窗口（D43）：`older` 用 `<`、`newer` 用 `>`，`null` 边界表示不限。 */
+export interface SourceWindow<T> {
+  position: T | null;
+  direction: 'older' | 'newer';
+  limit: number;
+}
+
+export type EventPosition = { at: number; seq: number };
+export type ChatPosition = { at: number; id: string };
+
 export interface GamePersistence {
   insertGame(record: GameSnapshot, seats: Seat[], events: GameEvent[]): Promise<void>;
-  listActive(): Promise<GameSnapshot[]>;
+  /** 大厅列表：默认只列进行中；`includeEnded` 对应 `status=all`（D47）。 */
+  list(includeEnded: boolean): Promise<GameSnapshot[]>;
   findById(gameId: string): Promise<GameSnapshot | null>;
   findByCode(roomCode: string): Promise<GameSnapshot | null>;
   /** 换剧本只发生在大厅，版本号随行更新，保证重放/复盘用同一份规则。 */
@@ -66,6 +77,12 @@ export interface GamePersistence {
   loadEvents(gameId: string): Promise<GameEvent[]>;
   /** 某频道的历史，按时间倒序取 `limit + 1` 条用于判断 `hasMore`。 */
   loadChats(gameId: string, page: ChatPage): Promise<ChatRecord[]>;
+  /** 日志页的事件窗口：走 `events(game_id, seq)`，每次最多 `limit` 行（D43 有界补取）。 */
+  loadEventPage(gameId: string, window: SourceWindow<EventPosition>): Promise<GameEvent[]>;
+  /** 日志页的聊天窗口：走 `chats(game_id, channel, at)` 之外的全频道 `(at, id)` 索引。 */
+  loadChatPage(gameId: string, window: SourceWindow<ChatPosition>): Promise<ChatRecord[]>;
+  /** 天/阶段只由 `PhaseChanged` 推导（D41-1）；`NightInfoDelivered` 用于唤醒条目去重（D46）。 */
+  loadLogAuxEvents(gameId: string): Promise<GameEvent[]>;
   appendCommand(input: {
     gameId: string;
     commandId: string;
