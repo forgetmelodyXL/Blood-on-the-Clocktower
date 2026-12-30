@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # 允许手动重跑（gh workflow run ci.yml --ref main），避免只能靠空提交触发
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
