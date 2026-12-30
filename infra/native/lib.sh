@@ -73,6 +73,17 @@ env_has() {
   grep -qE "^$1=" "${ENV_FILE}" 2>/dev/null
 }
 
+# 原地改/追加单个键（保留 inode 与 600 权限，不覆盖其它键）
+env_set() {
+  local key="$1" value="$2" tmp
+  tmp="$(mktemp "${ENV_FILE}.XXXXXX")"
+  awk -v k="${key}" -v v="${value}" 'BEGIN{done=0}
+    $0 ~ "^" k "=" {print k "=" v; done=1; next}
+    {print} END{if(!done) print k "=" v}' "${ENV_FILE}" >"${tmp}"
+  cat "${tmp}" >"${ENV_FILE}"
+  rm -f "${tmp}"
+}
+
 # 只导出应用需要的变量给 `node`，不把运维键（WEB_ROOT 等）带进进程环境
 app_env() {
   local key value
@@ -204,15 +215,12 @@ sync_source() {
   [[ -f "${ENV_FILE}" ]] || warn "同步后仍无 ${ENV_FILE}（install.sh 会生成）"
 }
 
-# ---- 依赖 / 构建 ----
+# ---- 依赖 / 构建（一律在 ${APP_DIR} 内执行：源码目录可能只是上传包的解压位置） ----
 pnpm_cmd() {
   local registry="${NPM_REGISTRY:-}"
-  if [[ -n "${registry}" ]]; then
-    run_as_user env HOME="${APP_DIR}" CI=1 PNPM_STORE_DIR="${PNPM_STORE_DIR}" \
-      npm_config_registry="${registry}" pnpm "$@"
-  else
-    run_as_user env HOME="${APP_DIR}" CI=1 PNPM_STORE_DIR="${PNPM_STORE_DIR}" pnpm "$@"
-  fi
+  local prefix=(env HOME="${APP_DIR}" CI=1 PNPM_STORE_DIR="${PNPM_STORE_DIR}")
+  if [[ -n "${registry}" ]]; then prefix+=(npm_config_registry="${registry}"); fi
+  run_as_user "${prefix[@]}" bash -c 'cd "$1" || exit 1; shift; exec pnpm "$@"' _ "${APP_DIR}" "$@"
 }
 
 install_deps() {

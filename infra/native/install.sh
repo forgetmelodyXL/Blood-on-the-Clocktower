@@ -15,6 +15,7 @@
 #   --version V        首次发布版本号（默认 git 短 sha 或时间戳）
 #   --node-mirror URL  Node 下载镜像（默认官方；国内可 https://npmmirror.com/mirrors/node）
 #   --npm-registry URL npm 镜像（默认官方；国内可 https://registry.npmmirror.com）
+#   --rehearsal        预演模式：不要求 root/不装 systemd，构建+迁移后临时起 API 验 /healthz（沙箱/CI）
 #
 # 不做的事：不建数据库、不建 1Panel 站点、不动 80/443、不装 Docker。
 # ---------------------------------------------------------------------------
@@ -30,6 +31,7 @@ VERSION=""
 ASSUME_YES=0
 SKIP_BUILD=0
 STATIC_ONLY=0
+REHEARSAL=0
 NODE_DIST_BASE_OVERRIDE=""
 NPM_REGISTRY_OVERRIDE=""
 
@@ -43,6 +45,7 @@ while (($# > 0)); do
     --yes) ASSUME_YES=1 ;;
     --skip-build) SKIP_BUILD=1 ;;
     --static-only) STATIC_ONLY=1 ;;
+    --rehearsal) REHEARSAL=1 ;;
     --node-mirror) shift; NODE_DIST_BASE_OVERRIDE="${1:-}" ;;
     --npm-registry) shift; NPM_REGISTRY_OVERRIDE="${1:-}" ;;
     -h | --help) sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -64,23 +67,31 @@ if ((STATIC_ONLY == 1)); then
   exit 0
 fi
 
-require_root
-
-if ((ASSUME_YES == 0)) && [[ -t 0 ]]; then
-  read -r -p "将安装 Node/pnpm、创建用户 ${APP_USER}、同步源码到 ${APP_DIR} 并重启 ${SERVICE}，继续？[y/N] " ans
-  if [[ "${ans}" != "y" && "${ans}" != "Y" ]]; then die "已取消"; fi
+if ((REHEARSAL == 1)); then
+  warn "预演模式（--rehearsal）：不要求 root、不装 systemd、不建系统用户；构建/迁移后临时起 API 验 /healthz"
+  APP_USER="$(id -un)"
+  BOTC_USER="${APP_USER}"
+  export BOTC_USER
+  PNPM_STORE_DIR="${BOTC_PNPM_STORE:-${APP_DIR}/.pnpm-store}"
+  BACKUP_ROOT="${BOTC_BACKUP_DIR:-/tmp/botc-backup}"
+else
+  require_root
+  BACKUP_ROOT="${BOTC_BACKUP_DIR:-${DEFAULT_BACKUP_DIR}}"
+  if ((ASSUME_YES == 0)) && [[ -t 0 ]]; then
+    read -r -p "将安装 Node/pnpm、创建用户 ${APP_USER}、同步源码到 ${APP_DIR} 并重启 ${SERVICE}，继续？[y/N] " ans
+    if [[ "${ans}" != "y" && "${ans}" != "Y" ]]; then die "已取消"; fi
+  fi
 fi
 
 log "=== 0/7 环境自检 ==="
-require_cmd systemctl
+if ((REHEARSAL == 0)); then require_cmd systemctl; fi
 require_cmd curl
 [[ "$(uname -m)" == "x86_64" ]] || warn "当前架构 $(uname -m)，套件按 amd64 编写（Node/脚本仍可用，请自行确认）"
-if [[ -r /etc/os-release ]]; then
-  # shellcheck disable=SC1091
-  . /etc/os-release
-  log "系统：${PRETTY_NAME:-unknown}"
-  [[ "${ID:-}" == "ubuntu" ]] || warn "非 Ubuntu（脚本按 Ubuntu 22.04 验证，其他发行版注意 useradd/systemd 差异）"
-fi
+# os-release 里有 VERSION=…（会覆盖本脚本的 --version），只在子 shell 里取需要的字段
+OS_PRETTY="$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-unknown}")"
+OS_ID="$(. /etc/os-release 2>/dev/null && printf '%s' "${ID:-}")"
+log "系统：${OS_PRETTY:-unknown}"
+[[ "${OS_ID}" == "ubuntu" ]] || warn "非 Ubuntu（脚本按 Ubuntu 22.04 验证，其他发行版注意 useradd/systemd 差异）"
 if ss -ltnH 2>/dev/null | awk '{print $4}' | grep -qE '^(0\.0\.0\.0|\*|\[::\]):8080$'; then
   warn "8080 已被非回环地址占用，请确认不是另一个服务（本套件只允许 127.0.0.1:8080）"
 fi
@@ -100,16 +111,17 @@ log "=== 1/7 安装 Node 22 LTS 与 pnpm ==="
 ensure_node_pnpm
 
 log "=== 2/7 创建系统用户与目录 ==="
-if ! id -u "${APP_USER}" >/dev/null 2>&1; then
+if ((REHEARSAL == 1)); then
+  log "预演模式：跳过 useradd（使用当前用户 ${APP_USER}）"
+elif ! id -u "${APP_USER}" >/dev/null 2>&1; then
   useradd --system --home-dir "${APP_DIR}" --shell /usr/sbin/nologin "${APP_USER}"
   log "已创建系统用户 ${APP_USER}"
 else
   log "用户 ${APP_USER} 已存在"
 fi
-mkdir -p "${APP_DIR}" "${RELEASES_DIR}" "${DEFAULT_BACKUP_DIR}" "${PNPM_STORE_DIR}"
-chown "${APP_USER}:${APP_USER}" "${APP_DIR}" "${RELEASES_DIR}" "${PNPM_STORE_DIR}"
+mkdir -p "${APP_DIR}" "${RELEASES_DIR}" "${BACKUP_ROOT}" "${PNPM_STORE_DIR}"
 chmod 750 "${APP_DIR}"
-chmod 700 "${DEFAULT_BACKUP_DIR}"
+chmod 700 "${BACKUP_ROOT}"
 
 log "=== 3/7 同步源码 → ${APP_DIR} ==="
 sync_source "${SRC}"
@@ -126,7 +138,7 @@ if [[ ! -f "${ENV_FILE}" ]]; then
 else
   log "${ENV_FILE} 已存在，保持原样（不覆盖）"
 fi
-chown root:root "${ENV_FILE}"
+if ((REHEARSAL == 0)); then chown root:root "${ENV_FILE}"; fi
 chmod 600 "${ENV_FILE}"
 
 # set_env_key：仅替换/追加单行，不动其他键
@@ -180,19 +192,38 @@ else
   VERSION="${VERSION:-unknown}"
 fi
 
-log "=== 6/7 安装 systemd 单元并启动 ==="
-NODE_BIN="$(command -v node)"
-install -m 644 "${NATIVE_DIR}/botc-api.service" "${SYSTEMD_DIR}/${SERVICE}.service"
-sed -i "s#^ExecStart=.*#ExecStart=${NODE_BIN} ${API_DIR}/dist/index.js#" "${SYSTEMD_DIR}/${SERVICE}.service"
-sed -i "s#^User=.*#User=${APP_USER}#; s#^Group=.*#Group=${APP_USER}#; s#^WorkingDirectory=.*#WorkingDirectory=${API_DIR}#; s#^EnvironmentFile=.*#EnvironmentFile=${ENV_FILE}#" \
-  "${SYSTEMD_DIR}/${SERVICE}.service"
-systemctl daemon-reload
-systemctl enable "${SERVICE}" >/dev/null
-systemctl restart "${SERVICE}"
-if ! wait_http "$(local_health_url)" 30 2; then
-  warn "启动后健康检查未通过，最近日志："
-  journalctl -u "${SERVICE}" -n 40 --no-pager >&2 || true
-  die "安装未完成：修好上面报错后执行 sudo systemctl restart ${SERVICE}"
+if ((REHEARSAL == 1)); then
+  log "=== 6/7 预演：临时启动 API 并校验 /healthz（不安装 systemd） ==="
+  (
+    cd "${API_DIR}" || exit 1
+    app_env
+    exec node dist/index.js
+  ) >"${APP_DIR}/.rehearsal-api.log" 2>&1 &
+  REHEARSAL_PID=$!
+  if wait_http "$(local_health_url)" 30 1; then
+    kill "${REHEARSAL_PID}" 2>/dev/null || true
+    wait "${REHEARSAL_PID}" 2>/dev/null || true
+    log "预演健康检查通过（正式环境由 systemd 常驻）"
+  else
+    tail -n 30 "${APP_DIR}/.rehearsal-api.log" >&2 || true
+    kill "${REHEARSAL_PID}" 2>/dev/null || true
+    die "预演失败：API 未能通过 /healthz（日志 ${APP_DIR}/.rehearsal-api.log）"
+  fi
+else
+  log "=== 6/7 安装 systemd 单元并启动 ==="
+  NODE_BIN="$(command -v node)"
+  install -m 644 "${NATIVE_DIR}/botc-api.service" "${SYSTEMD_DIR}/${SERVICE}.service"
+  sed -i "s#^ExecStart=.*#ExecStart=${NODE_BIN} ${API_DIR}/dist/index.js#" "${SYSTEMD_DIR}/${SERVICE}.service"
+  sed -i "s#^User=.*#User=${APP_USER}#; s#^Group=.*#Group=${APP_USER}#; s#^WorkingDirectory=.*#WorkingDirectory=${API_DIR}#; s#^EnvironmentFile=.*#EnvironmentFile=${ENV_FILE}#" \
+    "${SYSTEMD_DIR}/${SERVICE}.service"
+  systemctl daemon-reload
+  systemctl enable "${SERVICE}" >/dev/null
+  systemctl restart "${SERVICE}"
+  if ! wait_http "$(local_health_url)" 30 2; then
+    warn "启动后健康检查未通过，最近日志："
+    journalctl -u "${SERVICE}" -n 40 --no-pager >&2 || true
+    die "安装未完成：修好上面报错后执行 sudo systemctl restart ${SERVICE}"
+  fi
 fi
 
 log "=== 7/7 静态资源 ==="
@@ -207,15 +238,18 @@ if ((SKIP_BUILD == 0)); then
   log "当前版本：${VERSION}"
 fi
 
+WEB_ROOT_RESOLVED="$(web_root)"
+WEB_ROOT_RESOLVED="${WEB_ROOT_RESOLVED:-/opt/1panel/www/sites/<域名>/index}"
+if ((REHEARSAL == 1)); then SVC_HINT="# 预演模式未安装 systemd"; else SVC_HINT="systemctl status ${SERVICE} --no-pager"; fi
 cat <<EOF
 
 安装完成。本机验收：
   curl -fsS $(local_health_url) && echo OK
-  systemctl status ${SERVICE} --no-pager
+  ${SVC_HINT}
   ss -ltn | grep 8080          # 只应出现 127.0.0.1:8080
 
 还需在 1Panel 完成（详见 ${NATIVE_DIR}/README.md §5）：
-  1) 网站 → 创建「静态网站」，根目录 ${WEB_ROOT:-/opt/1panel/www/sites/<域名>/index}
+  1) 网站 → 创建「静态网站」，根目录 ${WEB_ROOT_RESOLVED}
   2) 反向代理 /api、/socket.io（或直接粘贴 ${NATIVE_DIR}/1panel-site.conf）
   3) 开启 HTTPS（Let's Encrypt），确认 http→https 跳转
   4) 浏览器访问 https://<域名>/，网页登录后看 WebSocket 是否 101

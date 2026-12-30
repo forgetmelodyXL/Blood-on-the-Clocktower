@@ -27,18 +27,19 @@ Internet ──80/443(TLS)──► 1Panel OpenResty（站点静态根 + /api + 
 
 套件文件（本目录）：
 
-| 文件                      | 作用                                                                                      |
-| ------------------------- | ----------------------------------------------------------------------------------------- |
-| `install.sh`              | 首装：Node/pnpm → 用户 → 源码 → `.env` → 依赖/构建/**版本闸门+迁移** → systemd → 静态同步 |
-| `upgrade.sh`              | 升级：备份 → 快照 → 同步 → 构建 → **版本闸门+迁移** → 重启 → 校验（失败自动回滚构建产物） |
-| `rollback.sh`             | 回滚构建产物；可选 `--db-dump` 连数据库一起回                                             |
-| `migrate.sh`              | 迁移前版本闸门 + 迁移执行 / `--verify` 非基准版本验证 / `--check` 体检 / `--dry-run`      |
-| `backup.sh`               | `pg_dump -Fc` + sha256 + globals + 保留清理 + `--drill` 恢复演练                          |
-| `healthcheck.sh`          | systemd / healthz / 端口暴露 / 静态资源 / 磁盘内存 / 备份时效，cron 友好                  |
-| `botc-api.service`        | systemd 单元（最小权限 + cgroup 限额）                                                    |
-| `1panel-site.conf`        | 1Panel 站点片段（静态 + `/api` + `/socket.io` + WS upgrade）                              |
-| `.env.production.example` | 生产环境变量模板                                                                          |
-| `lib.sh`                  | 公共函数（路径、`.env` 读取、快照、PG 客户端封装、版本闸门）                              |
+| 文件                      | 作用                                                                                                |
+| ------------------------- | --------------------------------------------------------------------------------------------------- |
+| `bootstrap.sh`            | 一键引导：环境检查 → 交互收集 → 自动建库/账号 → `.env` → 调用 `install.sh`；支持 `--rehearsal` 预演 |
+| `install.sh`              | 首装：Node/pnpm → 用户 → 源码 → `.env` → 依赖/构建/**版本闸门+迁移** → systemd → 静态同步           |
+| `upgrade.sh`              | 升级：备份 → 快照 → 同步 → 构建 → **版本闸门+迁移** → 重启 → 校验（失败自动回滚构建产物）           |
+| `rollback.sh`             | 回滚构建产物；可选 `--db-dump` 连数据库一起回                                                       |
+| `migrate.sh`              | 迁移前版本闸门 + 迁移执行 / `--verify` 非基准版本验证 / `--check` 体检 / `--dry-run`                |
+| `backup.sh`               | `pg_dump -Fc` + sha256 + globals + 保留清理 + `--drill` 恢复演练                                    |
+| `healthcheck.sh`          | systemd / healthz / 端口暴露 / 静态资源 / 磁盘内存 / 备份时效，cron 友好                            |
+| `botc-api.service`        | systemd 单元（最小权限 + cgroup 限额）                                                              |
+| `1panel-site.conf`        | 1Panel 站点片段（静态 + `/api` + `/socket.io` + WS upgrade）                                        |
+| `.env.production.example` | 生产环境变量模板                                                                                    |
+| `lib.sh`                  | 公共函数（路径、`.env` 读取、快照、PG 客户端封装、版本闸门）                                        |
 
 ## 1. 服务器前置
 
@@ -108,7 +109,43 @@ DATABASE_URL='postgres://botc:<DB_PASSWORD>@127.0.0.1:5432/botc' \
 
 ## 3. 安装
 
-### 3.1 上传并解压
+### 3.0 一键引导（推荐：交互式，自动建库）
+
+```bash
+# 私有仓库：先上传源码包（当前仓库为 PRIVATE，匿名拉取不可用）
+scp botc-native-976af28.tar.gz root@<服务器>:/tmp/
+sudo mkdir -p /opt/botc-src && sudo tar xzf /tmp/botc-native-976af28.tar.gz -C /opt/botc-src
+cd /opt/botc-src && sudo bash infra/native/bootstrap.sh
+```
+
+`bootstrap.sh` 顺序：Ubuntu/Node/pnpm 检查 → 交互收集（域名、1Panel 站点根、数据库模式、库名/用户/口令）→ **自动建库/账号** → 生成 `/opt/botc/.env`（600，口令 `read -s` 不回显、不落日志）→ 内存检查（<1.5GB 提示建 2G swap，需确认）→ 调 `install.sh` → 建站点根目录并同步静态 → 打印 1Panel 反代/HTTPS/WS 步骤（不假装自动完成）。
+
+自动建库细节：
+
+- 优先检测 1Panel PostgreSQL 容器（`docker ps` 中镜像含 postgres 且映射 5432），`docker exec` 用容器内 `psql`、本地 socket 建角色/库；
+- 没有容器则用你提供的超级用户连接（`--super-host/--super-port/--super-user/--super-pass`，宿主 `psql`）；
+- 建库时**临时授予 `CREATEDB`**（`migrate.sh --verify` 需要），引导成功后自动收回；以后要跑 `backup.sh --drill` 或 PG 主版本变更后重跑 `--verify` 时，再执行 `ALTER ROLE botc CREATEDB;`；
+- 口令只允许 `A-Za-z0-9._~-`（≥12 位），自动生成的是 32 位 hex；含 `@ : / ? # %` 会破坏连接串，脚本直接拒绝；
+- 建库/连接失败即停，不会留下半套 `.env`。
+
+非交互（CI/预演）示例：
+
+```bash
+sudo bash infra/native/bootstrap.sh --domain https://botc.example.com \
+  --db-mode auto --db-name botc --db-user botc --db-pass '<强口令>' \
+  --super-host 127.0.0.1 --super-port 5432 --super-user postgres --yes
+```
+
+仓库若改为 **PUBLIC**，可直接一键（脚本从 GitHub 拉源码）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/forgetmelodyXL/Blood-on-the-Clocktower/main/infra/native/bootstrap.sh \
+  | sudo bash -s -- --from-github main
+```
+
+> 预演模式 `--rehearsal`：不要求 root、不装 systemd、不建系统用户，构建+迁移后临时起 API 验 `/healthz`（沙箱/CI 用，生产不要加）。
+
+### 3.1 上传并解压（手动分步）
 
 ```bash
 scp botc-native-976af28.tar.gz root@<服务器>:/tmp/
@@ -422,10 +459,12 @@ sudo bash /opt/botc/infra/native/migrate.sh --check
 | `--verify` 端口占用                               | `BOTC_VERIFY_PORT=18095 sudo -E bash .../migrate.sh --verify`                                                                                    |
 | 磁盘满                                            | `journalctl --vacuum-size=200M`、清理 `/var/backups/botc`、`pnpm store prune`                                                                    |
 | 构建 OOM（`Killed`）                              | 加 swap（§1.2）、停掉并发任务、`NODE_OPTIONS=--max-old-space-size=1024 pnpm build`                                                               |
+| `bootstrap.sh` 建库失败                           | 容器路径看 `docker ps` 的 PG 容器名与超级用户；TCP 路径确认 `psql` 已装、超级用户有 CREATEROLE/CREATEDB、端口正确                                |
+| `bootstrap.sh` 提示口令不合法                     | 口令只允许 `A-Za-z0-9._~-`（≥12 位）；含 `@ : / ? # %` 请改安全字符或改用 `--db-mode url` 自备连接串                                             |
 
 ## 14. 已知限制与未验证项
 
-- **未在真实服务器执行**：套件在沙箱（Debian 13 + Node 22 + 真实 PostgreSQL **18.7**）完成了依赖安装、构建、迁移、`--verify` 独立库验证（临时库全量迁移 + 临时 API 冒烟 + 自动清理 + 放行记录）、API 回环启动、`/healthz`、静态同步、备份与 `--drill` 恢复演练、快照/回滚产物恢复、`bash -n`/`shellcheck`/`systemd-analyze verify`；**systemd 单元未在真机启动过**、`1Panel` 站点/证书/两层反代 WebSocket 未实测、**PG16 原生安装路径（§10.3）未执行过**（见 §6 验收项，需在服务器逐条跑）。
+- **未在真实服务器执行**：套件在沙箱（Debian 13 + Node 22 + 真实 PostgreSQL **18.7**）完成了 `bootstrap.sh` 建库→构建→迁移→`/healthz`（预演模式，超级用户 TCP + 宿主 psql）、依赖安装、`--verify` 独立库验证、静态同步、备份与 `--drill` 恢复演练、快照/回滚产物恢复、`bash -n`/`shellcheck`/`systemd-analyze verify`；**systemd 单元未在真机启动过**、`1Panel` 站点/证书/两层反代 WebSocket 未实测、**PG16 原生安装路径（§10.3）未执行过**、**bootstrap 的 1Panel 容器建库分支（docker exec）未实测**（沙箱无 docker），需在服务器逐条跑 §6 验收。
 - 生产库若最终用 18.7：它是**非基准版本**，需在发布记录里标注"升级前备份 + 重跑 `--verify`"；PG 18.x 小版本升级后放行记录按主版本仍然匹配，但语义上应重新验证。
 - 静态资源同步是"先 assets 后 index.html + 清理旧 hash"，不是原子切换；发布瞬间可能有个别用户拿到旧 index 指向已删除的 asset（刷新即恢复）。
 - 单实例、重启有 2–10 秒不可用（`TimeoutStopSec=30`，优雅关闭）；不做蓝绿/多实例。
