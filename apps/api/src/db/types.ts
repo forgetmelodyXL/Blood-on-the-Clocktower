@@ -22,8 +22,44 @@ export interface GameSnapshot {
   day: number;
   seq: number;
   settings: GameSettings;
+  /** 房间口令哈希（§2.17.4）：只落库与校验用，永远不进入任何 DTO。 */
+  passwordHash: string | null;
   /** 测试局（§2.16.4）：不影响回放规则，只影响入口可见性与数据保留。 */
   isTest: boolean;
+}
+
+export type RoomStatus = 'waiting' | 'playing' | 'ended';
+
+/** 大厅卡片：一条聚合查询的结果，不含座位名单与任何身份信息（§2.17.1）。 */
+export interface RoomRecord {
+  id: string;
+  roomCode: string;
+  status: RoomStatus;
+  scriptName: string;
+  scriptIsCustom: boolean;
+  stNickname: string;
+  seated: number;
+  maxPlayers: number;
+  hasPassword: boolean;
+  /** 公开设置：卡片第四行据此区分"玩家视野/说书人视野"旁观（设计 §15.2）。 */
+  spectatorVision: 'player' | 'storyteller';
+  day: number;
+  createdAt: number;
+  /** 内部字段：`created_at` 的完整精度文本，用于 keyset 游标（毫秒会丢微秒导致重复）。 */
+  createdAtCursor: string;
+  /** 房间设置（已按默认值补齐）；`passwordHash` 不在其中。 */
+  settings: GameSettings;
+  /** 内部字段：只用于鉴权与口令校验，**任何响应都不得包含**。 */
+  stUserId: string;
+  passwordHash: string | null;
+}
+
+export interface RoomListQuery {
+  status: RoomStatus | 'all' | 'active';
+  password: 'any' | 'without';
+  sort: 'recent' | 'players';
+  cursor: { createdAt: string; id: string } | null;
+  limit: number;
 }
 
 export interface StoredScript {
@@ -70,8 +106,14 @@ export interface GamePersistence {
   insertGame(record: GameSnapshot, seats: Seat[], events: GameEvent[]): Promise<void>;
   /** 大厅列表：默认只列进行中；`includeEnded` 对应 `status=all`（D47）。 */
   list(includeEnded: boolean): Promise<GameSnapshot[]>;
+  /** 大厅目录（§2.17.1）：一条聚合查询，禁止逐行补人数/剧本。 */
+  listRooms(query: RoomListQuery): Promise<RoomRecord[]>;
+  findRoomById(gameId: string): Promise<RoomRecord | null>;
+  findRoomByCode(roomCode: string): Promise<RoomRecord | null>;
   findById(gameId: string): Promise<GameSnapshot | null>;
   findByCode(roomCode: string): Promise<GameSnapshot | null>;
+  /** 房间口令只在 `lobby` 由说书人写入/清除（§2.17.4）。 */
+  setPasswordHash(gameId: string, passwordHash: string | null): Promise<void>;
   /** 换剧本只发生在大厅，版本号随行更新，保证重放/复盘用同一份规则。 */
   updateScriptVersion(gameId: string, scriptId: string, scriptVersionId: string): Promise<void>;
   loadEvents(gameId: string): Promise<GameEvent[]>;

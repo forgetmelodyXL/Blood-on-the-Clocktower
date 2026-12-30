@@ -17,12 +17,7 @@ export function safeNextTarget(raw: string | null, origin = location.origin): st
   }
 }
 
-/**
- * 房间深链 `/g/:code` 走入口页的房间码预填（R1 没有独立的房间路由）；
- * `/g/:code/log` 是对局日志的合法深链，原样保留。
- */
+/** 回跳目标与站内深链一一对应：`/g/:code` 本身就是合法的房间详情深链。 */
 export function resolveNext(raw: string | null): string {
-  const target = safeNextTarget(raw);
-  const room = /^\/g\/([A-Za-z0-9]{1,12})\/?$/.exec(target);
-  return room ? `/?room=${room[1]!.toUpperCase()}` : target;
+  return safeNextTarget(raw);
 }

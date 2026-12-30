@@ -47,7 +47,7 @@ export function SeatCard({
   actions,
 }: Props) {
   const occupied = seat.nickname !== null;
-  const role = showRole && density !== 'compact' ? roleOf(seat) : null;
+  const role = showRole ? roleOf(seat) : null;
   const tokens = 'tokens' in seat ? seat.tokens : [];
   const statusList = [
     seat.nominatedToday ? { className: 'flag-nominated', title: '今日已被提名' } : null,
@@ -56,7 +56,9 @@ export function SeatCard({
   ].filter((item): item is { className: string; title: string } => item !== null);
   // 44/48 卡只留一个状态点，死亡角标优先级最高。
   const statuses = seat.alive ? statusList.slice(0, density === 'compact' ? 1 : 2) : [];
-  const label = `${seat.index} 号 ${seat.nickname ?? '空座'}${seat.alive ? '' : '（已死亡）'}`;
+  const label = `${seat.index} 号 ${seat.nickname ?? '空座'}${
+    role ? `（${role.nameZh}）` : ''
+  }${seat.alive ? '' : '（已死亡）'}`;
   const classes = [
     'seat-card',
     `density-${density}`,
@@ -90,7 +92,7 @@ export function SeatCard({
       </span>
       <span className="seat-nick">{seat.nickname ?? '空座'}</span>
 
-      {role ? (
+      {role && density !== 'compact' ? (
         <span className={`seat-role team-${role.team}`} title={role.nameZh}>
           {role.nameZh}
         </span>
@@ -108,11 +110,16 @@ export function SeatCard({
       </span>
 
       {tokens.length > 0 ? (
-        <span className="seat-tokens">
-          {tokens.map((token, tokenIndex) => (
-            <TokenChip key={`${token.kind}-${tokenIndex}`} token={token} />
-          ))}
-        </span>
+        density === 'compact' ? (
+          // P0-12（规范 v1.1 §11）：紧凑卡只保留 4px"有标记"存在性点，不带类型与数量。
+          <span className="seat-token-dot" aria-label="有标记" title="有标记" />
+        ) : (
+          <span className="seat-tokens">
+            {tokens.map((token, tokenIndex) => (
+              <TokenChip key={`${token.kind}-${tokenIndex}`} token={token} />
+            ))}
+          </span>
+        )
       ) : null}
 
       {canTakeSeat && !occupied ? (

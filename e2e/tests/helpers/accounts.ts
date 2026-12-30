@@ -23,5 +23,6 @@ export async function registerViaUi(page: Page, input: AccountInput): Promise<vo
   await expect(page.getByTestId('recovery-code')).toBeVisible();
   await page.getByTestId('recovery-saved').check();
   await page.getByTestId('recovery-continue').click();
-  await expect(page.getByTestId('create-room')).toBeEnabled();
+  // 注册完成后落到首页大厅；建房入口在 /create。
+  await expect(page.getByTestId('hall-create')).toBeVisible();
 }

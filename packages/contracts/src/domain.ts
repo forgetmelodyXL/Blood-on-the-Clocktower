@@ -148,6 +148,10 @@ export const GameSettingsSchema = z.object({
   whisperVisibility: z.enum(['public', 'hidden']),
   playerWhisperEnabled: z.boolean(),
   publicChatLockedAtNight: z.boolean(),
+  /** 人数上限 5–15，可在大厅下调但不能低于已入座人数（§2.17）。 */
+  maxPlayers: z.number().int().min(5).max(15),
+  /** 旁观者视野两档（§2.5.2）：`storyteller` 只扩投影，不扩权限。 */
+  spectatorVision: z.enum(['player', 'storyteller']),
 });
 export type GameSettings = z.infer<typeof GameSettingsSchema>;
 
@@ -155,6 +159,8 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   whisperVisibility: 'public',
   playerWhisperEnabled: true,
   publicChatLockedAtNight: true,
+  maxPlayers: 15,
+  spectatorVision: 'player',
 };
 
 export const WinnerSchema = z.object({

@@ -10,14 +10,14 @@ interface Props {
   onNavigate: (path: string) => void;
 }
 
-/** 入口页容器：账号、剧本库、导入、建房/加入（访客优先）。 */
-export function Index({ onEnter, onNavigate }: Props) {
+/**
+ * 建房页（`/create`）：账号、剧本库、导入与建房。
+ * 加入房间不再在这里输入邀请码——统一走大厅卡片或 `/g/:code`、`?room=CODE` 深链。
+ */
+export function Create({ onEnter, onNavigate }: Props) {
   const [me, setMe] = useState<api.AuthUser | null>(null);
   const [config, setConfig] = useState<api.AppConfig | null>(null);
   const [nickname, setNickname] = useState(() => localStorage.getItem('botc.nickname') ?? '');
-  const [roomInput, setRoomInput] = useState(
-    () => new URLSearchParams(location.search).get('room') ?? '',
-  );
   const [testRoom, setTestRoom] = useState(false);
   const [scripts, setScripts] = useState<api.ScriptSummary[]>([]);
   const [selectedScriptId, setSelectedScriptId] = useState('');
@@ -46,7 +46,7 @@ export function Index({ onEnter, onNavigate }: Props) {
   }, [refreshAuth]);
 
   useEffect(() => {
-    // 账号昵称是服务端事实：进入大厅时以它为准，避免沿用本机缓存的旧游客昵称。
+    // 账号昵称是服务端事实：进入建房页时以它为准，避免沿用本机缓存的旧游客昵称。
     if (me?.kind === 'account') setNickname(me.nickname);
   }, [me]);
 
@@ -106,8 +106,7 @@ export function Index({ onEnter, onNavigate }: Props) {
   };
 
   const enter = (gameId: string, view: GameView) => {
-    history.replaceState(null, '', `?room=${view.roomCode}`);
-    setRoomInput(view.roomCode);
+    history.replaceState(null, '', `/g/${view.roomCode}`);
     onEnter(gameId, view);
   };
 
@@ -123,25 +122,6 @@ export function Index({ onEnter, onNavigate }: Props) {
         scriptId: selectedScriptId || undefined,
         settings,
       });
-      if (!result.ok) return result;
-      remember(name);
-      enter(result.gameId, result.view);
-      return result;
-    });
-
-  const join = () =>
-    void run(async () => {
-      const name = nickname.trim();
-      const code = roomInput.trim().toUpperCase();
-      if (!name) {
-        setError(COPY.nicknameRequired);
-        return { ok: false as const };
-      }
-      if (!code) {
-        setError(COPY.roomCodeRequired);
-        return { ok: false as const };
-      }
-      const result = await api.joinGame(code, name);
       if (!result.ok) return result;
       remember(name);
       enter(result.gameId, result.view);
@@ -183,7 +163,6 @@ export function Index({ onEnter, onNavigate }: Props) {
       me={me}
       config={config}
       nickname={nickname}
-      roomInput={roomInput}
       testRoom={testRoom}
       error={error}
       busy={busy}
@@ -196,7 +175,6 @@ export function Index({ onEnter, onNavigate }: Props) {
       shareImport={shareImport}
       brokenIcons={brokenIcons}
       onNickname={setNickname}
-      onRoomInput={setRoomInput}
       onTestRoom={setTestRoom}
       onNavigate={onNavigate}
       onSelectScript={setSelectedScriptId}
@@ -215,7 +193,6 @@ export function Index({ onEnter, onNavigate }: Props) {
       onIconBroken={() => setBrokenIcons((count) => count + 1)}
       onCreate={create}
       onWizardCreate={(visibility) => create({ whisperVisibility: visibility })}
-      onJoin={join}
     />
   );
 }

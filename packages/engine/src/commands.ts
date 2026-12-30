@@ -35,6 +35,12 @@ import type { ActorContext, EngineResult, ScriptRoleRule } from './types';
 
 const CLOSE_ON_PHASE = new Set<Phase>(['voting', 'execution', 'night', 'dawn', 'ended']);
 
+/**
+ * 旁观者仍可用的命令：`seat.take` 是大厅成员准入本身（未就座即旁观），
+ * `chat.send` 的频道权限完全由 `planChannels` 判定。其余对局命令一律拒绝。
+ */
+const SPECTATOR_COMMANDS: ReadonlySet<string> = new Set(['seat.take', 'chat.send']);
+
 function setPhase(
   state: GameTruth,
   phase: Phase,
@@ -610,7 +616,12 @@ function updateSettings(
   if (state.phase !== 'lobby' || !isStoryteller(state, ctx)) {
     return fail('SETTINGS_LOCKED', '房间设置已锁定');
   }
-  state.settings = { ...command.payload.settings };
+  const next = command.payload.settings;
+  const occupied = state.seats.filter((seat) => seat.userId !== null);
+  if (next.maxPlayers < occupied.length || occupied.some((seat) => seat.index > next.maxPlayers)) {
+    return fail('MAX_PLAYERS_BELOW_SEATED', `人数上限不能低于已入座人数（${occupied.length}）`);
+  }
+  state.settings = { ...next };
   emit('SettingsUpdated', { settings: state.settings }, 'public');
   return null;
 }
@@ -822,7 +833,11 @@ function takeSeat(
   if (seatOf(state, ctx.userId)) return fail('SEAT_TAKEN', '你已经在座位上了');
   const seat = state.seats.find((item) => item.index === command.payload.seat);
   if (!seat) return fail('SEAT_INVALID', '座位不存在');
+  if (seat.index > state.settings.maxPlayers) return fail('SEAT_INVALID', '该座位超出人数上限');
   if (seat.userId) return fail('SEAT_TAKEN', '该座位已被占用');
+  if (state.seats.filter((item) => item.userId !== null).length >= state.settings.maxPlayers) {
+    return fail('ROOM_FULL', '房间已满');
+  }
   if (!ctx.nickname.trim()) return fail('INVALID_COMMAND', '请先设置昵称');
   seat.userId = ctx.userId;
   seat.nickname = ctx.nickname.trim();
@@ -858,7 +873,11 @@ function addBotSeat(
       ? state.seats.find((seat) => seat.userId === null)
       : state.seats.find((seat) => seat.index === command.payload.seat);
   if (!target) return fail('SEAT_INVALID', '没有空座位了');
+  if (target.index > state.settings.maxPlayers) return fail('SEAT_INVALID', '该座位超出人数上限');
   if (target.userId) return fail('SEAT_TAKEN', '该座位已被占用');
+  if (state.seats.filter((seat) => seat.userId !== null).length >= state.settings.maxPlayers) {
+    return fail('ROOM_FULL', '房间已满');
+  }
   target.userId = `bot:${ctx.ids()}`;
   target.nickname = `机器人${target.index}`;
   target.isBot = true;
@@ -903,6 +922,12 @@ export function apply(truth: GameTruth, command: ParsedCommand, ctx: ActorContex
           ? fail('GAME_ALREADY_ENDED', '对局已经结束')
           : fail('GAME_ENDED', '对局已结束，只能查看'),
     };
+  }
+
+  // §2.5.2：先授权再投影。旁观者（含说书人视野旁观）只能就座与聊天，
+  // 其余对局命令一律拒绝，与视野设置无关；聊天频道仍由 planChannels 判定。
+  if (ctx.viewer.kind === 'spectator' && !SPECTATOR_COMMANDS.has(command.type)) {
+    return { ok: false, error: fail('AUTH_FORBIDDEN', '旁观者不能执行对局操作，请先就座') };
   }
 
   const state = structuredClone(truth);

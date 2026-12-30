@@ -35,6 +35,13 @@ export const ERROR_TEXT: Record<ErrorCode, string> = {
   UNKNOWN_FIELD: '该字段不可修改',
   BOTS_DISABLED: '服务端未开启测试机器人（需 ENABLE_TEST_BOTS=true）',
   NOT_TEST_GAME: '不是测试房间',
+  ROOM_NOT_FOUND: '房间不存在或已关闭',
+  ROOM_PASSWORD_REQUIRED: '该房间需要口令',
+  // 设计 §15.5：口令错误与房间不存在在界面上合并为同一条提示。
+  ROOM_PASSWORD_INVALID: '房间码或口令不正确，请确认后重试',
+  ROOM_IN_PROGRESS: '对局已开始，你可以旁观',
+  ROOM_FULL: '房间已满',
+  MAX_PLAYERS_BELOW_SEATED: '人数上限不能低于已入座人数',
 };
 
 export interface UiError {

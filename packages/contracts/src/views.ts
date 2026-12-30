@@ -165,7 +165,17 @@ const ViewBase = {
   script: ScriptInfoSchema,
   notices: z.array(z.string().min(1)),
   /** 测试房间（§2.16.2）：正式局恒 false，前端据此决定是否显示机器人入口。 */
-  room: z.object({ isTest: z.boolean() }),
+  room: z.object({
+    isTest: z.boolean(),
+    /** 人数上限（§2.17）：座位环只渲染 `index <= maxPlayers` 的座位。 */
+    maxPlayers: z.number().int().min(5).max(15),
+    /** 已入座玩家数，不含说书人与旁观。 */
+    seated: z.number().int().nonnegative(),
+    /** 房间是否设置了口令；哈希永不下发（§2.17.4）。 */
+    hasPassword: z.boolean(),
+    /** 个别旁观者以什么视野旁观（§2.5.2），对玩家公开。 */
+    spectatorVision: z.enum(['player', 'storyteller']),
+  }),
 };
 
 export const StGameViewSchema = z.object({
@@ -196,10 +206,24 @@ export const SpectatorGameViewSchema = z.object({
 });
 export type SpectatorGameView = z.infer<typeof SpectatorGameViewSchema>;
 
+/**
+ * 说书人视野旁观（§2.5.2）：与 ST 同形的**只读**视图——角色、标记、夜序都能看到，
+ * 但 `me.view` 仍是 `spectator`，`canAct` 全 false，任何命令都在授权阶段被拒绝。
+ */
+export const SpectatorStGameViewSchema = z.object({
+  ...ViewBase,
+  me: MeViewSchema.extend({ view: z.literal('spectator') }),
+  seats: z.array(StSeatViewSchema),
+  nightQueue: z.array(NightStepSchema),
+  nightLog: z.array(NightEntrySchema),
+});
+export type SpectatorStGameView = z.infer<typeof SpectatorStGameViewSchema>;
+
 export const GameViewSchema = z.union([
   StGameViewSchema,
   PlayerGameViewSchema,
   SpectatorGameViewSchema,
+  SpectatorStGameViewSchema,
 ]);
 export type GameView = z.infer<typeof GameViewSchema>;
 

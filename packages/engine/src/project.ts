@@ -24,6 +24,8 @@ export interface ProjectContext {
   script: ScriptRules;
   /** 内存 presence（不落库、不写事件）；缺省按离线处理。 */
   connected?: (seat: number) => boolean;
+  /** 房间是否设置了口令（§2.17.4）：只下发布尔，哈希永远不投影。 */
+  hasPassword?: boolean;
 }
 
 /** 官方 5~15 人配比表见 `composition.ts`；这里只负责转成投影用的行。 */
@@ -283,6 +285,17 @@ function baseSeat(truth: GameTruth, seatIndex: number, ctx: ProjectContext) {
   };
 }
 
+/** ST 形座位（含真值）：说书人视图与"说书人视野旁观"共用同一份字段白名单。 */
+function stSeatViews(truth: GameTruth, ctx: ProjectContext) {
+  return truth.seats.map((seat) => ({
+    ...baseSeat(truth, seat.index, ctx),
+    trueRole: roleCardOf(ctx.script, seat.trueRoleId),
+    shownRole: roleCardOf(ctx.script, seat.shownRoleId),
+    alignment: seat.alignment,
+    tokens: seat.tokens.map((token) => ({ ...token })),
+  }));
+}
+
 /**
  * 单收件人投影（§2.5 / I1）。任何下发负载都必须经过这里；
  * 玩家视图的座位对象不含 `trueRole` / `tokens`，从类型上就取不到（I2）。
@@ -295,6 +308,9 @@ export function project(truth: GameTruth, viewer: Viewer, ctx: ProjectContext): 
   const voting = votingOf(truth);
   const me = meView(truth, viewer, ctx, plan, voting);
   const seated = truth.seats.filter((seat) => seat.userId !== null).length;
+  const maxPlayers = truth.settings.maxPlayers;
+  // 人数上限之外的座位不进入投影：客户端环上只出现 5–15 个可用座位。
+  const visibleSeats = truth.seats.filter((seat) => seat.index <= maxPlayers);
   const base = {
     gameId: truth.id,
     roomCode: truth.roomCode,
@@ -312,20 +328,20 @@ export function project(truth: GameTruth, viewer: Viewer, ctx: ProjectContext): 
     timer: truth.timer ? { ...truth.timer } : null,
     script: scriptInfo(ctx.script, seated),
     notices: noticesFor(truth, viewer, me.alive),
-    room: { isTest: truth.isTest },
+    room: {
+      isTest: truth.isTest,
+      maxPlayers,
+      seated,
+      hasPassword: ctx.hasPassword === true,
+      spectatorVision: truth.settings.spectatorVision,
+    },
   };
 
   if (viewer.kind === 'st') {
     return {
       ...base,
       me: { ...me, view: 'st' },
-      seats: truth.seats.map((seat) => ({
-        ...baseSeat(truth, seat.index, ctx),
-        trueRole: roleCardOf(ctx.script, seat.trueRoleId),
-        shownRole: roleCardOf(ctx.script, seat.shownRoleId),
-        alignment: seat.alignment,
-        tokens: seat.tokens.map((token) => ({ ...token })),
-      })),
+      seats: stSeatViews(truth, ctx).filter((seat) => seat.index <= maxPlayers),
       nightQueue: truth.nightQueue.map((step) => ({ ...step })),
       nightLog: truth.nightLog.map((entry) => ({ ...entry })),
     };
@@ -335,23 +351,36 @@ export function project(truth: GameTruth, viewer: Viewer, ctx: ProjectContext): 
     return {
       ...base,
       me: { ...me, view: 'player', seat: viewer.seat },
-      seats: truth.seats.map((seat) => ({
+      seats: visibleSeats.map((seat) => ({
         ...baseSeat(truth, seat.index, ctx),
         isSelf: seat.index === viewer.seat,
       })),
     };
   }
 
+  // 旁观者两档视野（§2.5.2）：只扩投影分支，绝不构造 ST Viewer / 提升权限。
+  if (truth.settings.spectatorVision === 'storyteller') {
+    return {
+      ...base,
+      me: { ...me, view: 'spectator' },
+      seats: stSeatViews(truth, ctx).filter((seat) => seat.index <= maxPlayers),
+      nightQueue: truth.nightQueue.map((step) => ({ ...step })),
+      nightLog: truth.nightLog.map((entry) => ({ ...entry })),
+    };
+  }
+
   return {
     ...base,
     me: { ...me, view: 'spectator' },
-    seats: truth.seats.map((seat) => ({ ...baseSeat(truth, seat.index, ctx) })),
+    seats: visibleSeats.map((seat) => ({ ...baseSeat(truth, seat.index, ctx) })),
   };
 }
 
 /** 开发/测试环境深扫：玩家负载出现 ST 专属键名即抛错（§2.5）。 */
 export function assertProjectionSafe(view: GameView): void {
   if (view.me.view === 'st') return;
+  // "说书人视野"旁观按房间设置下发 ST 形字段；其余收件人一律深扫。
+  if (view.me.view === 'spectator' && view.room.spectatorVision === 'storyteller') return;
   const serialized = JSON.parse(JSON.stringify(view)) as unknown;
   const walk = (node: unknown, path: string): void => {
     if (Array.isArray(node)) {

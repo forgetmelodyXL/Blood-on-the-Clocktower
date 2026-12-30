@@ -14,6 +14,7 @@ export function RoomTopBar({ view, chrome }: { view: GameView; chrome: Chrome })
       connection={chrome.connection}
       view={view.me.view}
       seat={view.me.seat}
+      spectatorVision={view.room.spectatorVision}
       onOpenSettings={chrome.onOpenSettings}
       onOpenLog={chrome.onOpenLog}
       onLeave={chrome.onLeave}
@@ -37,6 +38,11 @@ export function RoomBanner({ view, chrome }: { view: GameView; chrome: Chrome })
         nextRetryAt={chrome.nextRetryAt}
         onRetry={chrome.onRetry}
       />
+      {view.phase === 'ended' ? (
+        <p className="readonly-banner" data-testid="ended-banner">
+          对局已结束：所有内容均为只读，可继续查看日志与复盘。
+        </p>
+      ) : null}
       {view.notices.length > 0 ? (
         <ul className="notices" data-testid="notices">
           {view.notices.map((notice) => (

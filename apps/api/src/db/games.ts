@@ -1,4 +1,5 @@
 import {
+  DEFAULT_GAME_SETTINGS,
   channelIdKey,
   type ChannelId,
   type GameEvent,
@@ -17,6 +18,9 @@ import type {
   GamePersistence,
   GameSnapshot,
   GameStatus,
+  RoomListQuery,
+  RoomRecord,
+  RoomStatus,
   SourceWindow,
 } from './types';
 
@@ -34,7 +38,51 @@ interface GameRow {
   day: number;
   seq: number;
   settings: GameSettings;
+  password_hash: string | null;
   is_test: boolean;
+}
+
+interface RoomRow {
+  id: string;
+  room_code: string;
+  status: GameStatus;
+  day: number;
+  settings: Partial<GameSettings> | null;
+  has_password: boolean;
+  script_name: string | null;
+  script_source: string | null;
+  st_nickname: string | null;
+  st_user_id: string;
+  password_hash: string | null;
+  seated: number | string;
+  created_at_ms: number | string;
+  created_at_text: string;
+}
+
+function roomStatusOf(status: GameStatus): RoomStatus {
+  return status === 'lobby' ? 'waiting' : status;
+}
+
+function toRoomRecord(row: RoomRow): RoomRecord {
+  const settings: GameSettings = { ...DEFAULT_GAME_SETTINGS, ...(row.settings ?? {}) };
+  return {
+    id: row.id,
+    roomCode: row.room_code,
+    status: roomStatusOf(row.status),
+    scriptName: row.script_name ?? '',
+    scriptIsCustom: row.script_source === 'imported',
+    stNickname: row.st_nickname ?? '',
+    seated: Number(row.seated),
+    maxPlayers: settings.maxPlayers,
+    hasPassword: row.has_password === true,
+    spectatorVision: settings.spectatorVision,
+    day: row.day,
+    createdAt: Number(row.created_at_ms),
+    createdAtCursor: row.created_at_text,
+    settings,
+    stUserId: row.st_user_id,
+    passwordHash: row.password_hash,
+  };
 }
 
 interface ChatRow {
@@ -55,6 +103,24 @@ interface EventRow {
   at: string | number;
 }
 
+/** 大厅/详情共用的列清单：`settings` 里的 `password_hash` 永不出现在这里。 */
+const ROOM_COLUMNS = `
+  g.id,
+  g.room_code,
+  g.status,
+  g.day,
+  g.settings,
+  (g.password_hash IS NOT NULL) AS has_password,
+  s.name AS script_name,
+  s.source AS script_source,
+  u.nickname AS st_nickname,
+  g.st_user_id,
+  g.password_hash,
+  COALESCE(seats.seated, 0) AS seated,
+  (extract(epoch FROM g.created_at) * 1000)::bigint AS created_at_ms,
+  g.created_at::text AS created_at_text
+`;
+
 function toRecord(row: GameRow): GameSnapshot {
   return {
     id: row.id,
@@ -68,6 +134,7 @@ function toRecord(row: GameRow): GameSnapshot {
     day: row.day,
     seq: row.seq,
     settings: row.settings,
+    passwordHash: row.password_hash ?? null,
     isTest: row.is_test === true,
   };
 }
@@ -175,6 +242,81 @@ export class GameRepository implements GamePersistence {
         : "SELECT * FROM games WHERE status IN ('lobby', 'playing') ORDER BY created_at",
     );
     return result.rows.map(toRecord);
+  }
+
+  /**
+   * 大厅目录（§2.17.1）：固定 1 条聚合查询（+ 1 条 count 由调用方决定是否要）。
+   * 先连剧本版本、说书人，再一次 group by 统计已入座人数，避免 N+1。
+   */
+  async listRooms(query: RoomListQuery): Promise<RoomRecord[]> {
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (query.status === 'waiting') where.push("g.status = 'lobby'");
+    else if (query.status === 'playing') where.push("g.status = 'playing'");
+    else if (query.status === 'ended') where.push("g.status = 'ended'");
+    else if (query.status === 'all') where.push("g.status IN ('lobby', 'playing', 'ended')");
+    else where.push("g.status IN ('lobby', 'playing')");
+    if (query.password === 'without') where.push('g.password_hash IS NULL');
+    if (query.cursor && query.sort === 'recent') {
+      params.push(query.cursor.createdAt, query.cursor.id);
+      where.push(`(g.created_at, g.id) < ($${params.length - 1}::timestamptz, $${params.length})`);
+    }
+    params.push(query.limit + 1);
+    const order =
+      query.sort === 'players'
+        ? `(COALESCE((g.settings->>'maxPlayers')::int, 15) - COALESCE(seats.seated, 0)) ASC, g.created_at DESC, g.id DESC`
+        : 'g.created_at DESC, g.id DESC';
+    const result = await this.pool.query<RoomRow>(
+      `SELECT ${ROOM_COLUMNS}
+         FROM games g
+         LEFT JOIN scripts s ON s.id = g.script_version_id
+         LEFT JOIN users u ON u.id = g.st_user_id
+         LEFT JOIN (
+              SELECT game_id, count(*) FILTER (WHERE user_id IS NOT NULL)::int AS seated
+                FROM seats GROUP BY game_id
+            ) seats ON seats.game_id = g.id
+        WHERE ${where.join(' AND ')}
+        ORDER BY ${order}
+        LIMIT $${params.length}`,
+      params,
+    );
+    return result.rows.map(toRoomRecord);
+  }
+
+  async findRoomById(gameId: string): Promise<RoomRecord | null> {
+    return this.findRoomBy('g.id', gameId);
+  }
+
+  /** 房间码深链（`/g/:code`、`?room=CODE`）：房间码全局唯一，已结束的房间也返回。 */
+  async findRoomByCode(roomCode: string): Promise<RoomRecord | null> {
+    return this.findRoomBy('g.room_code', roomCode.toUpperCase());
+  }
+
+  private async findRoomBy(
+    column: 'g.id' | 'g.room_code',
+    value: string,
+  ): Promise<RoomRecord | null> {
+    const result = await this.pool.query<RoomRow>(
+      `SELECT ${ROOM_COLUMNS}
+         FROM games g
+         LEFT JOIN scripts s ON s.id = g.script_version_id
+         LEFT JOIN users u ON u.id = g.st_user_id
+         LEFT JOIN (
+              SELECT game_id, count(*) FILTER (WHERE user_id IS NOT NULL)::int AS seated
+                FROM seats GROUP BY game_id
+            ) seats ON seats.game_id = g.id
+        WHERE ${column} = $1`,
+      [value],
+    );
+    const row = result.rows[0];
+    return row ? toRoomRecord(row) : null;
+  }
+
+  async setPasswordHash(gameId: string, passwordHash: string | null): Promise<void> {
+    await this.pool.query('UPDATE games SET password_hash = $2 WHERE id = $1', [
+      gameId,
+      passwordHash,
+    ]);
   }
 
   async loadChats(gameId: string, page: ChatPage): Promise<ChatRecord[]> {
@@ -326,8 +468,8 @@ export class GameRepository implements GamePersistence {
       await client.query('BEGIN');
       await client.query(
         `INSERT INTO games
-           (id, room_code, script_id, script_version_id, st_user_id, seat_count, status, phase, day, seq, settings, is_test)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+           (id, room_code, script_id, script_version_id, st_user_id, seat_count, status, phase, day, seq, settings, password_hash, is_test)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [
           record.id,
           record.roomCode,
@@ -340,6 +482,7 @@ export class GameRepository implements GamePersistence {
           record.day,
           record.seq,
           JSON.stringify(record.settings),
+          record.passwordHash,
           record.isTest,
         ],
       );

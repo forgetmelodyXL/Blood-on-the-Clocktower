@@ -58,7 +58,7 @@ test('注册校验、邮箱只读与 ?next= 安全回跳（设计 §15.6）', as
   await unsafePage.getByTestId('login-email').fill(input.email.toUpperCase());
   await unsafePage.getByTestId('login-password').fill(input.password);
   await unsafePage.getByTestId('login-submit').click();
-  await expect(unsafePage.getByTestId('account-panel')).toBeVisible();
+  await expect(unsafePage.getByTestId('hall-create')).toBeVisible();
   expect(new URL(unsafePage.url()).pathname).toBe('/');
   expect(unsafePage.url()).not.toContain('evil.example');
 

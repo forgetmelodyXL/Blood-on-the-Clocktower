@@ -16,6 +16,8 @@ interface Props {
   activeSeat?: number | null;
   /** wide：等待厅大环；compact：房内左栏紧凑环。 */
   variant?: 'wide' | 'compact';
+  /** 显示真实角色名：ST 视图与"说书人视野旁观"为 true（纯展示，不带权限）。 */
+  showRoles?: boolean;
   canTakeSeat?: (seat: Seat) => boolean;
   onTakeSeat?: (seat: number) => void;
   onSelect?: (seat: number) => void;
@@ -40,6 +42,7 @@ export function SeatRing({
   aliveCount,
   activeSeat,
   variant = 'compact',
+  showRoles,
   canTakeSeat,
   onTakeSeat,
   onSelect,
@@ -74,7 +77,7 @@ export function SeatRing({
     return () => observer.disconnect();
   }, [count]);
 
-  const showRole = view === 'st';
+  const showRole = showRoles ?? view === 'st';
 
   return (
     <>

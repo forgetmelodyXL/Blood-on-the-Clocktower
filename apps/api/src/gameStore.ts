@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   channelIdKey,
+  officialRatio,
   parseCommand,
   type EngineError,
   type GameEvent,
@@ -35,7 +36,14 @@ import {
   type ProjectContext,
 } from '@botc/engine';
 import { tbScript, toScriptRules } from '@botc/content';
-import type { GamePersistence, GameSnapshot, ScriptPersistence, StoredScript } from './db/types';
+import type {
+  GamePersistence,
+  GameSnapshot,
+  RoomListQuery,
+  RoomRecord,
+  ScriptPersistence,
+  StoredScript,
+} from './db/types';
 
 export interface SessionUser {
   userId: string;
@@ -54,6 +62,8 @@ interface StoredGame {
   /** 已提交命令的本地幂等缓存；数据库 `commands` 表负责跨重启去重。 */
   seen: Map<string, { at: number; seq: number }>;
   script: ReturnType<typeof toScriptRules>;
+  /** 房间口令哈希（§2.17.4）：只在服务端内存与 `games.password_hash` 列里。 */
+  passwordHash: string | null;
 }
 
 const ROOM_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -73,6 +83,22 @@ function statusOf(state: GameTruth) {
   if (state.phase === 'ended') return 'ended' as const;
   if (state.phase === 'lobby') return 'lobby' as const;
   return 'playing' as const;
+}
+
+/**
+ * 剧本是否撑得起某个上限人数（§2.17）：只比阵营角色池是否够用，
+ * 具体配比与 setup 位移留到发牌时由 `validateComposition` 判定。
+ */
+function scriptSupports(rules: StoredGame['script'], players: number): boolean {
+  const ratio = rules.setupRatios.find((row) => row.players === players) ?? officialRatio(players);
+  if (!ratio) return false;
+  const count = (team: string) => rules.roles.filter((role) => role.team === team).length;
+  return (
+    count('townsfolk') >= ratio.townsfolk &&
+    count('outsider') >= ratio.outsider &&
+    count('minion') >= ratio.minion &&
+    count('demon') >= ratio.demon
+  );
 }
 
 export interface GameStoreOptions {
@@ -146,7 +172,12 @@ export class GameStore {
     state: GameTruth,
     script: StoredGame['script'],
   ): StoredGame {
-    const live: StoredGame = { state, seen: new Map(), script };
+    const live: StoredGame = {
+      state,
+      seen: new Map(),
+      script,
+      passwordHash: record.passwordHash,
+    };
     this.games.set(record.id, live);
     this.byCode.set(record.roomCode.toUpperCase(), record.id);
     return live;
@@ -221,6 +252,7 @@ export class GameStore {
       day: created.state.day,
       seq: created.state.seq,
       settings: created.state.settings,
+      passwordHash: null,
       isTest: created.state.isTest,
     };
 
@@ -262,16 +294,64 @@ export class GameStore {
     if (!stored) {
       return { ok: false, error: { code: 'GAME_NOT_FOUND', message: '剧本不存在或不可见' } };
     }
+    const rules = toScriptRules(stored.definition);
+    // 换剧本只校验"剧本撑得起当前人数上限（5–15）"，配比细节留到发牌时校验。
+    if (!scriptSupports(rules, live.state.settings.maxPlayers)) {
+      return {
+        ok: false,
+        error: {
+          code: 'INVALID_COMMAND',
+          message: `该剧本不支持 ${live.state.settings.maxPlayers} 人局`,
+        },
+      };
+    }
     try {
       await this.options.games.updateScriptVersion(gameId, stored.scriptId, stored.id);
     } catch (error) {
       this.logger.error('更换剧本写库失败', error);
       return { ok: false, error: { code: 'STORAGE_ERROR', message: '更换剧本失败，请稍后重试' } };
     }
-    live.script = toScriptRules(stored.definition);
+    live.script = rules;
     live.state.scriptId = stored.scriptId;
     this.scripts.set(stored.id, { stored, rules: live.script });
     return { ok: true, view: this.projectFor(gameId, live, user.userId) };
+  }
+
+  /**
+   * 设置/清除房间口令（§2.17.4）：只允许说书人在大厅操作。
+   * 不写事件——口令不是对局状态，`games.password_hash` 就是唯一事实。
+   */
+  async setPassword(
+    gameId: string,
+    user: SessionUser,
+    passwordHash: string | null,
+  ): Promise<{ ok: true; view: GameView } | { ok: false; error: EngineError }> {
+    const live = await this.ensure(gameId);
+    if (!live) return { ok: false, error: { code: 'GAME_NOT_FOUND', message: '对局不存在' } };
+    if (live.state.stUserId !== user.userId || live.state.phase !== 'lobby') {
+      return { ok: false, error: { code: 'SETTINGS_LOCKED', message: '房间设置已锁定' } };
+    }
+    try {
+      await this.options.games.setPasswordHash(gameId, passwordHash);
+    } catch (error) {
+      this.logger.error('房间口令写库失败', error);
+      return { ok: false, error: { code: 'STORAGE_ERROR', message: '口令未保存，请重试' } };
+    }
+    live.passwordHash = passwordHash;
+    return { ok: true, view: this.projectFor(gameId, live, user.userId) };
+  }
+
+  /** 大厅目录（§2.17）：一条聚合查询，密码哈希永不出现在返回里。 */
+  async listRooms(query: RoomListQuery): Promise<RoomRecord[]> {
+    return this.options.games.listRooms(query);
+  }
+
+  async roomDetail(gameId: string): Promise<RoomRecord | null> {
+    return this.options.games.findRoomById(gameId);
+  }
+
+  async roomDetailByCode(roomCode: string): Promise<RoomRecord | null> {
+    return this.options.games.findRoomByCode(roomCode);
   }
 
   get(gameId: string): GameTruth | null {
@@ -325,6 +405,7 @@ export class GameStore {
     return {
       now: this.now(),
       script: live.script,
+      hasPassword: live.passwordHash !== null,
       connected: (seat) => {
         const row = live.state.seats.find((item) => item.index === seat);
         // 机器人不建 Socket，但投影里恒在线（§2.16.3）。
