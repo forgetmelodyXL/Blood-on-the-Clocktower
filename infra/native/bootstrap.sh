@@ -19,8 +19,57 @@
 # 不做：不建库、不装/不建 PostgreSQL 容器、不改 80/443、不配置 1Panel 站点与证书。
 # ---------------------------------------------------------------------------
 set -Eeuo pipefail
+
+# 单文件模式（`curl -o /tmp/bootstrap.sh` 后执行）：旁边没有 lib.sh，
+# 先按 --from-github 拉源码包，解出仓库后再用仓库内的 bootstrap 继续。
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# 下载源码包：优先 codeload（raw/archive 域名在部分网络会被拦），失败再退 github archive。
+fetch_tarball() { # <目标文件> <ref>
+  local dest="$1" ref="$2" slug="${BOTC_REPO_SLUG:-forgetmelodyXL/Blood-on-the-Clocktower}" url
+  for url in \
+    "https://codeload.github.com/${slug}/tar.gz/${ref}" \
+    "https://github.com/${slug}/archive/${ref}.tar.gz"; do
+    if curl -fsSL --retry 2 --connect-timeout 15 --max-time 300 -o "${dest}" "${url}"; then
+      printf '%s' "${url}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [[ ! -r "${SELF_DIR}/lib.sh" ]]; then
+  fail() {
+    printf '错误：%s\n' "$*" >&2
+    exit 1
+  }
+  REF=""
+  remaining=()
+  while (($# > 0)); do
+    case "$1" in
+      --from-github) REF="${2:-}"; shift 2 || shift ;;
+      *) remaining+=("$1"); shift ;;
+    esac
+  done
+  [[ -n "${REF}" ]] ||
+    fail "单文件运行需要 --from-github <tag|commit>（例如：sudo bash $0 --from-github main）"
+  REPO_SLUG="${BOTC_REPO_SLUG:-forgetmelodyXL/Blood-on-the-Clocktower}"
+  command -v curl >/dev/null 2>&1 || fail "缺少 curl，无法下载源码包"
+  command -v tar >/dev/null 2>&1 || fail "缺少 tar，无法解包"
+  TMP_SRC="$(mktemp -d /tmp/botc-bootstrap.XXXXXX)"
+  URL="codeload.github.com/${REPO_SLUG}/tar.gz/${REF}"
+  printf '下载源码包（%s）\n' "${URL}" >&2
+  fetch_tarball "${TMP_SRC}/src.tar.gz" "${REF}" >/dev/null ||
+    fail "下载失败：${REF}（网络不可达或 ref 不存在）"
+  tar xzf "${TMP_SRC}/src.tar.gz" -C "${TMP_SRC}" || fail "解包失败"
+  SRC_ROOT="$(find "${TMP_SRC}" -mindepth 1 -maxdepth 1 -type d | head -1)"
+  [[ -x "${SRC_ROOT}/infra/native/bootstrap.sh" || -r "${SRC_ROOT}/infra/native/bootstrap.sh" ]] ||
+    fail "源码包缺少 infra/native/bootstrap.sh"
+  exec bash "${SRC_ROOT}/infra/native/bootstrap.sh" "${remaining[@]+"${remaining[@]}"}"
+fi
+
 # shellcheck source=./lib.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+source "${SELF_DIR}/lib.sh"
 
 REPO_SLUG="${BOTC_REPO_SLUG:-forgetmelodyXL/Blood-on-the-Clocktower}"
 FROM_GITHUB=""
@@ -78,9 +127,9 @@ trap cleanup_src EXIT
 if [[ -n "${FROM_GITHUB}" ]]; then
   require_cmd curl
   DL_DIR="$(mktemp -d)"
-  URL="https://github.com/${REPO_SLUG}/archive/${FROM_GITHUB}.tar.gz"
-  log "下载源码：${URL}"
-  curl -fsSL --max-time 300 "${URL}" -o "${DL_DIR}/src.tar.gz" || die "下载失败：${URL}（仓库需为 public，或改用上传包）"
+  URL="$(fetch_tarball "${DL_DIR}/src.tar.gz" "${FROM_GITHUB}")" ||
+    die "下载失败：${FROM_GITHUB}（仓库需为 public，或改用上传包）"
+  log "源码包：${URL}"
   mkdir -p "${DL_DIR}/src"
   tar xzf "${DL_DIR}/src.tar.gz" -C "${DL_DIR}/src" --strip-components=1
   SRC="${DL_DIR}/src"
