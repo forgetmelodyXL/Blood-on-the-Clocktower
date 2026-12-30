@@ -16,6 +16,7 @@
 #   --super-host/--super-port/--super-user/--super-pass
 #                         无 docker 时的超级用户连接（默认 127.0.0.1:5432/postgres）
 #   --version V           首次发布版本号（默认 git 短 sha 或时间戳）
+#   --quick               只问域名（其余全默认）：库/用户 botc、随机 32 位口令、自动建库、装 systemd
 #   --rehearsal           预演模式：不要求 root、不装 systemd，构建/迁移后临时起 API 验 /healthz
 #   --from-github [REF]   源码不在本机时，从 GitHub 下载源码包（私有仓库需先用 tar 上传）
 #   --yes                 非交互（缺省值直接采用）
@@ -45,6 +46,7 @@ SUPER_PASS=""
 VERSION=""
 ASSUME_YES=0
 REHEARSAL=0
+QUICK=0
 FROM_GITHUB=""
 GITHUB_REF="main"
 
@@ -68,18 +70,31 @@ while (($# > 0)); do
       if [[ "${2:-}" != "" && "${2:-}" != --* ]]; then shift; GITHUB_REF="$1"; fi
       ;;
     --yes) ASSUME_YES=1 ;;
+    --quick) QUICK=1 ASSUME_YES=1 ;;
     -h | --help) sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "未知参数：$1（-h 查看用法）" ;;
   esac
   shift
 done
 
-tty_available() { [[ -t 0 ]]; }
+# 交互一律读 /dev/tty：支持 `curl -o /tmp/x.sh && sudo bash /tmp/x.sh`（stdin 可能是脚本本身/管道）
+TTY_DEV=""
+[[ -r /dev/tty ]] && TTY_DEV="/dev/tty"
+say() { if [[ -n "${TTY_DEV}" ]]; then printf '%s' "$*" >"${TTY_DEV}"; else printf '%s' "$*"; fi; }
+tty_available() { [[ -n "${TTY_DEV}" ]]; }
+
+if ((QUICK == 1)); then
+  if [[ -n "${DB_URL}" ]]; then DB_MODE="url"; else DB_MODE="${DB_MODE:-auto}"; fi
+  DB_NAME="${DB_NAME:-botc}"
+  DB_USER="${DB_USER:-botc}"
+  if [[ -z "${DB_PASS}" ]]; then DB_PASS="$(openssl rand -hex 16)"; fi
+  log "quick 模式：库/用户默认 botc，口令随机 32 位（不显示），其余按默认"
+fi
 
 ask() { # ask <提示> <默认值> <结果变量>
   local label="$1" def="$2" var="$3" ans=""
-  if [[ -n "${def}" ]]; then printf '%s [%s]：' "${label}" "${def}"; else printf '%s：' "${label}"; fi
-  if tty_available; then read -r ans || ans=""; else printf '(非交互)\n'; fi
+  if [[ -n "${def}" ]]; then say "${label} [${def}]："; else say "${label}："; fi
+  if tty_available; then read -r ans <"${TTY_DEV}" || ans=""; else say '(非交互)'; fi
   [[ -n "${ans}" ]] || ans="${def}"
   printf -v "${var}" '%s' "${ans}"
 }
@@ -87,11 +102,11 @@ ask() { # ask <提示> <默认值> <结果变量>
 ask_secret() { # ask_secret <提示> <结果变量>（不回显；留空表示自动生成/沿用）
   local label="$1" var="$2" ans=""
   if tty_available; then
-    printf '%s（留空自动生成，不回显）：' "${label}"
-    read -rs ans || ans=""
-    printf '\n'
+    say "${label}（留空自动生成，不回显）："
+    read -rs ans <"${TTY_DEV}" || ans=""
+    say $'\n'
   else
-    printf '%s（非交互，使用 --db-pass/--super-pass）\n' "${label}"
+    say "${label}（非交互，使用 --db-pass/--super-pass）\n"
   fi
   printf -v "${var}" '%s' "${ans}"
 }
@@ -103,8 +118,8 @@ confirm() { # confirm <提示> <默认Y|N>
     [[ "${def}" == "Y" ]] && return 0
     return 1
   fi
-  printf '%s [%s]：' "${label}" "${def}"
-  read -r ans || ans=""
+  say "${label} [${def}]："
+  read -r ans <"${TTY_DEV}" || ans=""
   [[ -z "${ans}" ]] && ans="${def}"
   [[ "${ans}" == "y" || "${ans}" == "Y" ]]
 }
@@ -241,8 +256,10 @@ if [[ "${DB_MODE}" == "url" && -z "${DB_URL}" ]]; then
 fi
 
 if [[ "${DB_MODE}" == "auto" ]]; then
-  if [[ -z "${DB_NAME_SET:-}" ]]; then ask "库名" "botc" DB_NAME; fi
-  if [[ -z "${DB_USER_SET:-}" ]]; then ask "数据库用户" "botc" DB_USER; fi
+  if ((QUICK == 0)); then
+    if [[ -z "${DB_NAME_SET:-}" ]]; then ask "库名" "botc" DB_NAME; fi
+    if [[ -z "${DB_USER_SET:-}" ]]; then ask "数据库用户" "botc" DB_USER; fi
+  fi
   require_identifier "库名" "${DB_NAME}"
   require_identifier "数据库用户" "${DB_USER}"
   if [[ -z "${DB_PASS}" ]]; then
@@ -275,6 +292,11 @@ if [[ "${DB_MODE}" == "auto" ]]; then
     command -v psql >/dev/null 2>&1 || die "没有 docker 容器也没有宿主机 psql，无法建库。
   方案一：在 1Panel 安装/使用 PostgreSQL 应用容器（脚本会自动 docker exec）；
   方案二：apt install postgresql-client-<主版本>（PGDG 源）后重跑。"
+    if ((QUICK == 1)); then
+      ask "PostgreSQL 主机（超级用户连接）" "${SUPER_HOST}" SUPER_HOST
+      ask "端口" "${SUPER_PORT:-5432}" SUPER_PORT
+      ask "超级用户" "${SUPER_USER}" SUPER_USER
+    fi
     [[ -n "${SUPER_PORT}" ]] || SUPER_PORT="5432"
     if [[ -z "${SUPER_PASS}" ]] && tty_available; then
       ask_secret "超级用户 ${SUPER_USER} 的口令（本机 trust 认证可留空）" SUPER_PASS
