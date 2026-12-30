@@ -2,7 +2,8 @@ import type { ErrorCode } from '@botc/contracts';
 
 /**
  * 错误码 → 文案（§2.6）。`message` 只作兜底，避免把服务端内部措辞当接口。
- * `hidden` 耳语模式下 `WHISPER_UNAVAILABLE` 不再细分占线/被拒（§5.2）。
+ * `hidden` 耳语模式下 `WHISPER_PEER_BUSY` / 被拒 / 离线统一为 `WHISPER_UNAVAILABLE`（§5.2）：
+ * 文案只说"无法接通"，不解释原因；`WHISPER_SELF_BUSY` 不合并，给出可操作提示。
  */
 export const ERROR_TEXT: Record<ErrorCode, string> = {
   AUTH_REQUIRED: '请先登录或设置昵称',
@@ -19,7 +20,9 @@ export const ERROR_TEXT: Record<ErrorCode, string> = {
   ROLE_NOT_DEALT: '还没有发牌',
   NOMINATION_NOT_ALLOWED: '现在不能提名',
   VOTE_NOT_ALLOWED: '现在不能投票',
-  WHISPER_UNAVAILABLE: '暂时无法发起耳语，请稍后再试',
+  WHISPER_SELF_BUSY: '你正在另一个私聊中，先退出才能发起新的私聊',
+  WHISPER_PEER_BUSY: '对方正在另一个私聊中，请稍后再试或先退出你的私聊',
+  WHISPER_UNAVAILABLE: '暂时无法接通',
   WHISPER_COOLDOWN: '请稍后再邀请',
   WHISPER_RATE_LIMITED: '发起耳语过于频繁',
   CHANNEL_CLOSED: '该频道当前不可用',

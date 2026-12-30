@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { channelIdKey, type GameTruth } from '@botc/contracts';
+import { planChannels } from '../../src';
 import { act, createLobby, dealtGame, lobbyWithPlayers, must } from '../helpers';
-import type { GameTruth } from '@botc/contracts';
 
 function toDay(state: GameTruth = dealtGame()): GameTruth {
   let current = state;
@@ -22,9 +23,16 @@ function hiddenDay(): GameTruth {
 }
 
 function openWhisper(state: GameTruth, from: string, to: string): GameTruth {
-  const invite = state.whisperInvites[0];
+  const invite = inviteOf(state, from, to);
   expect(invite).toBeDefined();
   return must(state, to, 'whisper.accept', { inviteId: invite!.id });
+}
+
+function inviteOf(state: GameTruth, from: string, to: string) {
+  const seatOf = (actor: string) => state.seats.find((seat) => seat.userId === actor)!.index;
+  return state.whisperInvites.find(
+    (item) => item.fromSeat === seatOf(from) && item.toSeat === seatOf(to),
+  );
 }
 
 describe('耳语状态机', () => {
@@ -68,25 +76,132 @@ describe('耳语状态机', () => {
     });
   });
 
-  it('占线与“对方拒绝”返回同一错误码，且 hidden 模式下也一致', () => {
+  it('对方占线时邀请照常送达；接受时自己占线返回 PEER_BUSY（hidden 合并为 UNAVAILABLE）', () => {
     for (const state of [toDay(), hiddenDay()]) {
-      let current = state;
-      current = must(current, 'p1', 'whisper.invite', { seat: 2 });
-      current = openWhisper(current, 'p1', 'p2');
+      const hidden = state.settings.whisperVisibility === 'hidden';
+      const current = openWhisper(must(state, 'p1', 'whisper.invite', { seat: 2 }), 'p1', 'p2');
+      // 对方占线不预判：邀请照常进入 1 号的待处理收件箱。
+      const invited = act(current, 'p3', 'whisper.invite', { seat: 1 });
+      expect(invited.ok).toBe(true);
+      if (!invited.ok) return;
+      const pending = inviteOf(invited.state, 'p3', 'p1');
+      expect(pending).toBeDefined();
 
-      const busy = act(current, 'p3', 'whisper.invite', { seat: 1 });
-      expect(busy).toMatchObject({ ok: false, error: { code: 'WHISPER_UNAVAILABLE' } });
-      if (busy.ok) return;
-
-      let declinedState = must(current, 'p3', 'whisper.invite', { seat: 4 });
-      declinedState = must(declinedState, 'p4', 'whisper.decline', {
-        inviteId: declinedState.whisperInvites[0]!.id,
+      const accepted = act(invited.state, 'p1', 'whisper.accept', { inviteId: pending!.id });
+      expect(accepted).toMatchObject({
+        ok: false,
+        error: { code: hidden ? 'WHISPER_UNAVAILABLE' : 'WHISPER_PEER_BUSY' },
       });
-      const declined = act(declinedState, 'p3', 'whisper.invite', { seat: 4 });
-      expect(declined).toMatchObject({ ok: false, error: { code: busy.error.code } });
-      if (declined.ok) return;
-      expect(declined.error.message).toBe(busy.error.message);
+      // 自己占线是可恢复的：退出当前私聊后，同一张邀请可以立刻接受。
+      const ended = must(invited.state, 'p1', 'whisper.end', {
+        whisperId: invited.state.whispers[0]!.id,
+      });
+      const reopened = must(ended, 'p1', 'whisper.accept', { inviteId: pending!.id });
+      expect(reopened.whispers.filter((item) => item.closedAt === null)).toHaveLength(1);
     }
+  });
+
+  it('邀请方在等待期间进入别的私聊：接受返回 PEER_BUSY，不建立第二条会话', () => {
+    for (const state of [toDay(), hiddenDay()]) {
+      const hidden = state.settings.whisperVisibility === 'hidden';
+      // p1 先邀请 p2，随后 p1 接受 p3 的邀请进入私聊，p2 再接受 p1 的旧邀请。
+      let current = must(state, 'p1', 'whisper.invite', { seat: 2 });
+      current = must(current, 'p3', 'whisper.invite', { seat: 1 });
+      current = must(current, 'p1', 'whisper.accept', {
+        inviteId: inviteOf(current, 'p3', 'p1')!.id,
+      });
+      expect(current.whispers).toHaveLength(1);
+
+      const stale = inviteOf(current, 'p1', 'p2');
+      expect(stale).toBeDefined();
+      const accepted = act(current, 'p2', 'whisper.accept', { inviteId: stale!.id });
+      expect(accepted).toMatchObject({
+        ok: false,
+        error: { code: hidden ? 'WHISPER_UNAVAILABLE' : 'WHISPER_PEER_BUSY' },
+      });
+      if (accepted.ok) return;
+      expect(current.whispers).toHaveLength(1);
+    }
+  });
+
+  it('发起方自己占线返回 WHISPER_SELF_BUSY，hidden 模式也不合并', () => {
+    for (const state of [toDay(), hiddenDay()]) {
+      const current = openWhisper(must(state, 'p1', 'whisper.invite', { seat: 2 }), 'p1', 'p2');
+      const busy = act(current, 'p1', 'whisper.invite', { seat: 3 });
+      expect(busy).toMatchObject({ ok: false, error: { code: 'WHISPER_SELF_BUSY' } });
+      if (busy.ok) return;
+      expect(busy.error.message).toContain('2 号');
+    }
+  });
+
+  it('玩家并发发起两次只有一次能建立；退出后可立即加入新私聊', () => {
+    let state = toDay();
+    // 一个玩家可以发出多条待回应邀请，但槽位只有一个：只有先被接受的那条能建立。
+    state = must(state, 'p1', 'whisper.invite', { seat: 2 });
+    state = must(state, 'p1', 'whisper.invite', { seat: 3 });
+    state = must(state, 'p2', 'whisper.accept', { inviteId: inviteOf(state, 'p1', 'p2')!.id });
+    expect(state.whispers).toHaveLength(1);
+
+    const second = act(state, 'p3', 'whisper.accept', {
+      inviteId: inviteOf(state, 'p1', 'p3')!.id,
+    });
+    expect(second).toMatchObject({ ok: false, error: { code: 'WHISPER_PEER_BUSY' } });
+    if (second.ok) return;
+    expect(state.whispers).toHaveLength(1);
+
+    // 退出后槽位立刻释放，没有冷却。
+    const ended = must(state, 'p1', 'whisper.end', { whisperId: state.whispers[0]!.id });
+    const again = act(ended, 'p1', 'whisper.invite', { seat: 4 });
+    expect(again.ok).toBe(true);
+    if (!again.ok) return;
+    expect(inviteOf(again.state, 'p1', 'p4')).toBeDefined();
+  });
+
+  it('待处理邀请每座位最多 1 条，新邀请覆盖旧的', () => {
+    let state = toDay();
+    state = must(state, 'p1', 'whisper.invite', { seat: 3 });
+    const old = inviteOf(state, 'p1', 'p3')!;
+    state = must(state, 'p2', 'whisper.invite', { seat: 3 });
+    expect(state.whisperInvites.filter((item) => item.toSeat === 3)).toHaveLength(1);
+    expect(inviteOf(state, 'p2', 'p3')).toBeDefined();
+
+    expect(act(state, 'p3', 'whisper.accept', { inviteId: old.id })).toMatchObject({
+      ok: false,
+      error: { code: 'WHISPER_UNAVAILABLE' },
+    });
+    state = must(state, 'p3', 'whisper.accept', { inviteId: inviteOf(state, 'p2', 'p3')!.id });
+    expect(state.whispers).toHaveLength(1);
+  });
+
+  it('说书人多槽：可同时查看并在多条私聊中发言、逐个结束', () => {
+    let state = toDay();
+    state = openWhisper(must(state, 'p1', 'whisper.invite', { seat: 2 }), 'p1', 'p2');
+    state = openWhisper(must(state, 'p3', 'whisper.invite', { seat: 4 }), 'p3', 'p4');
+    expect(state.whispers).toHaveLength(2);
+
+    const stPlan = planChannels(state, 0, 'st');
+    const dmChannels = stPlan.text
+      .filter((item) => item.channel.kind === 'dm')
+      .map((item) => channelIdKey(item.channel));
+    expect(dmChannels).toEqual(['dm:st:1', 'dm:st:2', 'dm:st:3', 'dm:st:4', 'dm:st:5']);
+    expect(stPlan.canOpenWhisper).toBe(false);
+
+    // 说书人可同时向两条私聊通道发言。
+    state = must(state, 'st', 'chat.send', { channel: 'dm:st:1', text: '给 1 号' });
+    state = must(state, 'st', 'chat.send', { channel: 'dm:st:3', text: '给 3 号' });
+    // 玩家侧仍然只有自己那一条私聊频道（外加与说书人的私聊）。
+    const playerPlan = planChannels(state, 1, 'player');
+    expect(
+      playerPlan.text.filter(
+        (item) =>
+          item.channel.kind === 'dm' &&
+          item.channel.a.kind === 'seat' &&
+          item.channel.b.kind === 'seat',
+      ),
+    ).toHaveLength(1);
+    // 说书人可逐个结束，互不影响。
+    state = must(state, 'st', 'whisper.end', { whisperId: state.whispers[0]!.id });
+    expect(state.whispers.filter((item) => item.closedAt === null)).toHaveLength(1);
   });
 
   it('30 秒未响应自动失效', () => {

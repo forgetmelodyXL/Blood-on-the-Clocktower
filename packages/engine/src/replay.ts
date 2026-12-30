@@ -203,6 +203,10 @@ function applyEvent(state: GameTruth, event: GameEvent): void {
       state.publicChatClearedAt = event.payload.clearedAt;
       return;
     case 'WhisperInvited':
+      // 与在线一致：每座位收件箱最多 1 条，新邀请覆盖旧的（D40）。
+      state.whisperInvites = state.whisperInvites.filter(
+        (item) => item.toSeat !== event.payload.toSeat,
+      );
       state.whisperInvites.push({
         id: event.payload.inviteId,
         fromSeat: event.payload.fromSeat,
@@ -213,6 +217,14 @@ function applyEvent(state: GameTruth, event: GameEvent): void {
       state.whisperInviteLog.push({ seat: event.payload.fromSeat, at: event.at });
       return;
     case 'WhisperOpened':
+      // 接受后只清这一对之间的邀请，其它待回应邀请保留（与 accept 同口径）。
+      state.whisperInvites = state.whisperInvites.filter(
+        (item) =>
+          !(
+            (item.fromSeat === event.payload.a && item.toSeat === event.payload.b) ||
+            (item.fromSeat === event.payload.b && item.toSeat === event.payload.a)
+          ),
+      );
       state.whispers.push({
         id: event.payload.whisperId,
         a: event.payload.a,

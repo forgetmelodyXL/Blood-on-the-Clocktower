@@ -1,7 +1,7 @@
 import { PHASES, type GameTruth } from '@botc/contracts';
 import { describe, expect, it } from 'vitest';
 import { planChannels } from '../../src';
-import { lobbyWithPlayers } from '../helpers';
+import { lobbyWithPlayers, viewOf } from '../helpers';
 
 function channelFixture(): GameTruth {
   const state = lobbyWithPlayers(5);
@@ -41,6 +41,44 @@ describe('planChannels', () => {
       result[`${phase}:spectator`] = planChannels(state, 0, 'spectator');
     }
     expect(result).toMatchSnapshot();
+  });
+
+  it('私聊占线不影响公聊可写性（D39）', () => {
+    const state = channelFixture();
+    const publicOf = (plan: ReturnType<typeof planChannels>) =>
+      plan.text.find((item) => item.channel.kind === 'group' && item.channel.id === 'public');
+
+    for (const phase of PHASES) {
+      state.phase = phase;
+      const withWhisper = planChannels(state, 3, 'player');
+      const stWithWhisper = planChannels(state, 0, 'st');
+      const saved = state.whispers;
+      state.whispers = [];
+      const withoutWhisper = planChannels(state, 3, 'player');
+      const stWithoutWhisper = planChannels(state, 0, 'st');
+      state.whispers = saved;
+
+      // 占线只增加定向频道，公共频道的可写性与锁定原因完全一致。
+      expect(publicOf(withWhisper)).toEqual(publicOf(withoutWhisper));
+      expect(publicOf(stWithWhisper)).toEqual(publicOf(stWithoutWhisper));
+      // `canOpenWhisper` 只表达阶段，不表达占线。
+      expect(withWhisper.canOpenWhisper).toBe(withoutWhisper.canOpenWhisper);
+      if (phase === 'day' || phase === 'nomination') expect(withWhisper.canOpenWhisper).toBe(true);
+    }
+  });
+
+  it('投影里的公聊频道同样不读取私聊状态（D39）', () => {
+    const state = channelFixture();
+    const publicView = (seat: number) =>
+      viewOf(state, { kind: 'player', seat }).channels.find((item) => item.id === 'public');
+    const before = publicView(3);
+    for (const phase of PHASES) {
+      state.phase = phase;
+      expect(publicView(3)).toEqual(publicView(1));
+    }
+    state.whispers = [];
+    state.phase = 'day';
+    expect(publicView(3)).toEqual(before);
   });
 
   it('全阶段 voice 恒为 null（M7 扩展点）', () => {

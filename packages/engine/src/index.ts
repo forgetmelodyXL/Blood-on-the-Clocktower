@@ -42,7 +42,6 @@ export {
   WHISPER_INVITE_WINDOW_MS,
   activeWhisperFor,
   closeWhispers,
-  pendingInviteFor,
   sweepWhispers,
 } from './whisper';
 export type {

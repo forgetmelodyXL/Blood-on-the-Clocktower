@@ -121,6 +121,34 @@ describe('事件重放', () => {
     expect(replayed.chats.map((message) => message.text)).toContain('大厅闲聊');
   });
 
+  it('私聊邀请覆盖与接受结果可重放（D40）', () => {
+    const created = createGame(
+      { id: 'game-1', roomCode: 'ABC123', scriptId: 'tb-test', seatCount: 5 },
+      ctxFor('st', { kind: 'st' }),
+    );
+    let state = created.state;
+    const events: GameEvent[] = [...created.events];
+    const step = (actor: string, type: ParsedCommand['type'], payload: unknown = {}) => {
+      const result = act(state, actor, type, payload);
+      if (!result.ok) throw new Error(`${type} 失败: ${result.error.code}`);
+      state = result.state;
+      events.push(...result.events);
+    };
+    for (let seat = 1; seat <= 5; seat += 1) step(`p${seat}`, 'seat.take', { seat });
+    step('st', 'game.deal');
+    while (state.phase !== 'day') step('st', 'phase.advance');
+
+    step('p1', 'whisper.invite', { seat: 3 });
+    step('p2', 'whisper.invite', { seat: 3 });
+    const invite = state.whisperInvites.find((item) => item.toSeat === 3)!.id;
+    step('p3', 'whisper.accept', { inviteId: invite });
+    step('p1', 'whisper.invite', { seat: 4 });
+
+    const replayed = replayEvents(metaOf(state), events);
+    expect(replayed.whisperInvites).toEqual(state.whisperInvites);
+    expect(replayed.whispers).toEqual(state.whispers);
+  });
+
   it('重复或缺失序号直接拒绝，不返回残缺状态', () => {
     const journal = playedGame();
     expect(() =>

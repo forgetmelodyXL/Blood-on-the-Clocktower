@@ -68,13 +68,6 @@ export function activeWhisperFor(state: GameTruth, seat: number): Whisper | null
   return state.whispers.find((w) => w.closedAt === null && (w.a === seat || w.b === seat)) ?? null;
 }
 
-export function pendingInviteFor(state: GameTruth, seat: number) {
-  return (
-    state.whisperInvites.find((invite) => invite.fromSeat === seat || invite.toSeat === seat) ??
-    null
-  );
-}
-
 /** 结束全部进行中的耳语。`closedBy=phase` 用于阶段切换，说书人强制结束用 `st`。 */
 export function closeWhispers(
   state: GameTruth,

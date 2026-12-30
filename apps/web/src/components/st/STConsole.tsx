@@ -174,6 +174,33 @@ export function STConsole({
 
       <AnnounceComposer busy={busy} offline={offline} onSend={onSendChat} />
 
+      {view.whispers.length > 0 ? (
+        <section className="panel st-card" data-testid="st-whispers">
+          <header className="panel-head">
+            <h3>进行中的私聊</h3>
+            <span className="panel-meta">{view.whispers.length} 路</span>
+          </header>
+          <div className="stack">
+            {view.whispers.map((whisper) => (
+              <div key={whisper.id} className="row-gap" data-testid="st-whisper-row">
+                <span className="whisper-active">
+                  {whisper.a} 号 ↔ {whisper.b} 号
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  data-testid={`st-whisper-end-${whisper.a}-${whisper.b}`}
+                  disabled={busy || offline}
+                  onClick={() => onCommand('whisper.end', { whisperId: whisper.id })}
+                >
+                  结束
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       {selectedSeat ? (
         <section className="panel st-card" data-testid="seat-detail">
           <header className="panel-head">
