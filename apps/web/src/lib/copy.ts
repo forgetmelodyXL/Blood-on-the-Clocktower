@@ -103,6 +103,33 @@ export const COPY = {
   seatRingHint: '环上相邻座位按就座顺序判定，与线下座位一致。',
 } as const;
 
+/** 账号三页（设计 §15.6 / §15.7）：口径集中在这里，页面不内联长句。 */
+export const AUTH_COPY = {
+  loginTitle: '登录',
+  loginSubtitle: '用邮箱登录。游客仍可直接进房游玩，账号用于建房、私有剧本与跨设备回座。',
+  registerTitle: '注册账号',
+  registerSubtitle: '昵称用于桌面显示，邮箱用于登录；邮箱注册后不可修改。',
+  recoverTitle: '用恢复码恢复访问',
+  recoverSubtitle: 'R1 不发送邮件：恢复码是唯一的自助找回方式，注册时只显示一次。',
+  emailLoginHint: '旧版用户名账号可直接输入用户名登录，登录后到玩家主页补邮箱。',
+  emailReadonly: '邮箱用于登录，不可修改。如需更换，请注销后重新注册。',
+  passwordHint: '至少 10 位，建议混合字母与数字。',
+  recoveryOnce: '恢复码只完整显示这一次，请复制并保存到安全位置。',
+  recoverySaved: '我已将恢复码保存在安全位置',
+  onlyCurrentDevice: '当前只有本机登录',
+  logoutOthersConfirm: '确认退出其他所有设备？其他设备上的对局页面会断开，需要重新登录。',
+  profileSaved: '昵称已更新。',
+  passwordSaved: (revoked: number) =>
+    revoked > 0 ? `密码已更新，其他 ${revoked} 个设备已退出。` : '密码已更新。',
+  emailBound: '邮箱已绑定，之后不可修改。',
+  guestUpgradeHint: '升级为账号不会丢失当前座位或历史对局。',
+  nicknameRule: '昵称需 2–16 个字符',
+  emailRule: '请输入有效的邮箱地址',
+  passwordRule: '密码至少 10 位',
+  confirmRule: '两次输入的密码不一致',
+  required: '请填写全部必填项',
+} as const;
+
 /** 对局日志（§2.18 / 设计 §16.6）：文案集中在这里，组件不内联长句。 */
 export const LOG_COPY = {
   scopePlayer: '仅显示：公聊、公共系统信息、与你有关的行动，以及你参与的私聊。',

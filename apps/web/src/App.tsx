@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { channelIdKey, type ChannelId, type ChatMessage, type CommandType } from '@botc/contracts';
 import type { GameView } from '@botc/contracts';
@@ -11,10 +11,27 @@ import { Log } from './pages/Log';
 import { Room } from './pages/Room';
 import { SiteFooter } from './components/shell/SiteFooter';
 
+/** 账号三页按路由拆包（§2.15.13）：不把魔典相关 bundle 带进登录/注册/主页。 */
+const Login = lazy(() => import('./pages/Login').then((module) => ({ default: module.Login })));
+const Register = lazy(() =>
+  import('./pages/Register').then((module) => ({ default: module.Register })),
+);
+const Me = lazy(() => import('./pages/Me').then((module) => ({ default: module.Me })));
+
+type AccountPage = 'login' | 'register' | 'me' | null;
+
 /** `/g/:roomCode/log`：日志页的唯一深链入口（房内顶栏 pushState 进入）。 */
 function logRoomOf(pathname: string): string | null {
   const match = /^\/g\/([A-Za-z0-9]+)\/log\/?$/.exec(pathname);
   return match ? match[1]!.toUpperCase() : null;
+}
+
+function accountPageOf(pathname: string): AccountPage {
+  const path = pathname.replace(/\/+$/, '') || '/';
+  if (path === '/login') return 'login';
+  if (path === '/register') return 'register';
+  if (path === '/me') return 'me';
+  return null;
 }
 
 export default function App() {
@@ -28,6 +45,7 @@ export default function App() {
   const [retryCount, setRetryCount] = useState(0);
   const [nextRetryAt, setNextRetryAt] = useState<number | null>(null);
   const [logRoom, setLogRoom] = useState<string | null>(() => logRoomOf(location.pathname));
+  const [page, setPage] = useState<AccountPage>(() => accountPageOf(location.pathname));
   const viewRef = useRef<GameView | null>(null);
   const offsetRef = useRef<number | null>(null);
   const socketRef = useRef<Socket | null>(null);
@@ -217,10 +235,22 @@ export default function App() {
     setGameId(null);
     setLiveMessages([]);
     history.replaceState(null, '', '/');
+    setPage(null);
+    setLogRoom(null);
   };
 
+  /** 账号三页只改 pathname，不整页刷新；房间/日志深链继续由既有状态处理。 */
+  const navigate = useCallback((path: string) => {
+    history.pushState(null, '', path);
+    setPage(accountPageOf(location.pathname));
+    setLogRoom(logRoomOf(location.pathname));
+  }, []);
+
   useEffect(() => {
-    const onPop = () => setLogRoom(logRoomOf(location.pathname));
+    const onPop = () => {
+      setPage(accountPageOf(location.pathname));
+      setLogRoom(logRoomOf(location.pathname));
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
@@ -242,9 +272,19 @@ export default function App() {
   };
 
   return (
-    <div className={`app-root ${view || logRoom ? 'is-room' : 'is-page'}`}>
+    <div className={`app-root ${page ? 'is-page' : view || logRoom ? 'is-room' : 'is-page'}`}>
       <div className="app-content">
-        {logRoom ? (
+        {page ? (
+          <Suspense fallback={<p className="panel-hint">正在加载账号页面…</p>}>
+            {page === 'login' ? (
+              <Login onNavigate={navigate} />
+            ) : page === 'register' ? (
+              <Register onNavigate={navigate} />
+            ) : (
+              <Me onNavigate={navigate} />
+            )}
+          </Suspense>
+        ) : logRoom ? (
           <Log roomKey={logRoom} inRoom={Boolean(view)} onBack={closeLog} />
         ) : view ? (
           <Room
@@ -267,7 +307,7 @@ export default function App() {
             onOpenLog={openLog}
           />
         ) : (
-          <Index onEnter={enter} />
+          <Index onEnter={enter} onNavigate={navigate} />
         )}
       </div>
       <SiteFooter />

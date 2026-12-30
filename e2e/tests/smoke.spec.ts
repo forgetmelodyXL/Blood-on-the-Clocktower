@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import { registerViaUi } from './helpers/accounts';
 
 const DARK_TIDE = readFileSync(
   fileURLToPath(new URL('../../packages/content/tests/fixtures/dark-tide.json', import.meta.url)),
@@ -15,16 +16,14 @@ async function openWithNickname(browser: Browser, nickname: string) {
   return { page, context };
 }
 
-/** 说书人必须是账号（§2.15.8）：用界面完成一次注册并登录。 */
+/** 说书人必须是账号（§2.15.8）：从独立注册页完成注册并回到大厅。 */
 async function openAsStoryteller(browser: Browser, nickname: string) {
   const session = await openWithNickname(browser, nickname);
-  const username = `st_${Date.now().toString(36)}`;
-  await session.page.getByTestId('auth-tab-register').click();
-  await session.page.getByTestId('auth-username').fill(username);
-  await session.page.getByTestId('auth-password').fill('smoke-password-1');
-  await session.page.getByTestId('auth-submit').click();
-  await expect(session.page.getByTestId('auth-state')).toContainText('已登录');
-  await expect(session.page.getByTestId('create-room')).toBeEnabled();
+  const stamp = Date.now().toString(36);
+  await registerViaUi(session.page, {
+    nickname: `${nickname}${stamp}`.slice(0, 16),
+    email: `st_${stamp}@example.com`,
+  });
   // 测试房间允许 2 人开局（正式房间 UI 至少 5 人）。
   await session.page.getByTestId('test-room').check();
   return session;

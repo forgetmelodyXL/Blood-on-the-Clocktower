@@ -8,10 +8,13 @@ export interface ApiError {
 export type ApiResult<T> = ({ ok: true } & T) | { ok: false; error: ApiError };
 
 async function request<T>(path: string, init?: RequestInit): Promise<ApiResult<T>> {
+  // 只有带请求体时才声明 JSON：空 body + application/json 会被 Fastify 判成
+  // FST_ERR_CTP_EMPTY_JSON_BODY（400），登出/退出设备这类无体请求必须走空头。
+  const headers: Record<string, string> = init?.body ? { 'content-type': 'application/json' } : {};
   const response = await fetch(path, {
-    headers: { 'content-type': 'application/json' },
-    credentials: 'same-origin',
     ...init,
+    headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
+    credentials: 'same-origin',
   });
   const body = (await response.json()) as ApiResult<T>;
   return body;
@@ -21,7 +24,25 @@ export interface AuthUser {
   userId: string;
   nickname: string;
   kind: 'guest' | 'account' | 'bot';
-  username: string | null;
+  /** 服务端只回传掩码邮箱；游客为 null。 */
+  email: string | null;
+  emailVerified: boolean;
+}
+
+export interface MeProfile extends AuthUser {
+  createdAt: number;
+  gameCount: number;
+  /** 旧 username 账号尚未补邮箱（两段式迁移第一段）。 */
+  needsEmail: boolean;
+}
+
+export interface SessionInfo {
+  id: string;
+  uaLabel: string;
+  city: string | null;
+  lastActiveAt: number;
+  createdAt: number;
+  current: boolean;
 }
 
 export interface AppConfig {
@@ -104,7 +125,7 @@ export function switchScript(gameId: string, scriptId: string) {
 }
 
 export function getMe() {
-  return request<{ user: { userId: string; nickname: string } }>('/api/me');
+  return request<{ user: AuthUser }>('/api/me');
 }
 
 export function getConfig() {
@@ -112,25 +133,20 @@ export function getConfig() {
 }
 
 export function authMe() {
-  return request<{ user: AuthUser }>('/api/auth/me');
+  return request<{ user: AuthUser; needsEmail: boolean }>('/api/auth/me');
 }
 
-export function register(
-  username: string,
-  password: string,
-  nickname?: string,
-  inviteCode?: string,
-) {
+export function register(nickname: string, email: string, password: string) {
   return request<{ user: AuthUser; recoveryCode: string }>('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ username, password, nickname, inviteCode }),
+    body: JSON.stringify({ nickname, email, password }),
   });
 }
 
-export function login(username: string, password: string) {
-  return request<{ user: AuthUser }>('/api/auth/login', {
+export function login(email: string, password: string) {
+  return request<{ user: AuthUser; needsEmail: boolean }>('/api/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ email, password }),
   });
 }
 
@@ -138,18 +154,58 @@ export function logout() {
   return request<Record<string, never>>('/api/auth/logout', { method: 'POST' });
 }
 
-export function upgrade(username: string, password: string) {
-  return request<{ user: AuthUser; recoveryCode: string }>('/api/auth/upgrade', {
-    method: 'POST',
-    body: JSON.stringify({ username, password }),
+export function logoutOthers() {
+  return request<{ revoked: number }>('/api/auth/logout-others', { method: 'POST' });
+}
+
+export function logoutSession(sessionId: string) {
+  return request<Record<string, never>>(`/api/me/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
   });
 }
 
-export function recover(username: string, recoveryCode: string, password: string) {
+export function upgrade(nickname: string, email: string, password: string) {
+  return request<{ user: AuthUser; recoveryCode: string }>('/api/auth/upgrade', {
+    method: 'POST',
+    body: JSON.stringify({ nickname, email, password }),
+  });
+}
+
+export function bindEmail(email: string) {
+  return request<{ user: AuthUser }>('/api/auth/bind-email', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+export function recover(email: string, recoveryCode: string, password: string) {
   return request<{ recoveryCode: string }>('/api/auth/recover', {
     method: 'POST',
-    body: JSON.stringify({ username, recoveryCode, password }),
+    body: JSON.stringify({ email, recoveryCode, password }),
   });
+}
+
+export function getProfile() {
+  return request<{ profile: MeProfile }>('/api/me/profile');
+}
+
+/** 邮箱没有写入口（§2.15.10）：这里只允许 nickname。 */
+export function updateProfile(nickname: string) {
+  return request<{ user: AuthUser; profile: MeProfile }>('/api/me/profile', {
+    method: 'PATCH',
+    body: JSON.stringify({ nickname }),
+  });
+}
+
+export function changePassword(currentPassword: string, newPassword: string) {
+  return request<{ revoked: number }>('/api/me/password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
+export function getSessions() {
+  return request<{ sessions: SessionInfo[] }>('/api/me/sessions');
 }
 
 export function createGame(

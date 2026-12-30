@@ -136,6 +136,7 @@ select {
 
 input[type='text'],
 input[type='password'],
+input[type='email'],
 input:not([type]),
 select,
 textarea {
@@ -3513,4 +3514,336 @@ textarea {
   .log-text {
     font-size: var(--text-md);
   }
+}
+
+/* ---------- 账号三页与玩家主页（设计 §15.6 / §15.7） ---------- */
+
+.auth-page,
+.account-page {
+  width: 100%;
+  max-width: var(--lobby-max-w);
+  margin: 0 auto;
+  padding: var(--space-10) var(--space-6) var(--space-12);
+}
+
+.auth-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem);
+  gap: var(--space-10);
+  align-items: center;
+  min-height: calc(100dvh - 12rem);
+}
+
+.auth-brand {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.auth-brand h1 {
+  font-size: clamp(var(--text-3xl), 4vw, var(--text-4xl));
+  letter-spacing: var(--tracking-tight, normal);
+}
+
+.auth-eyebrow {
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-caps);
+  color: var(--accent-strong);
+}
+
+.auth-tagline {
+  max-width: 34rem;
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+}
+
+.auth-points {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-5);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.auth-panel {
+  width: 100%;
+  max-width: 26rem;
+  justify-self: end;
+}
+
+.auth-panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.auth-panel-head h2 {
+  font-size: var(--text-2xl);
+}
+
+.auth-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: var(--stroke-hairline) solid var(--border-subtle);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.auth-footer-sep {
+  color: var(--text-tertiary);
+}
+
+.auth-help {
+  align-self: flex-start;
+}
+
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-link);
+  font-size: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.link-btn:hover {
+  color: var(--accent-strong);
+}
+
+.btn-block {
+  width: 100%;
+}
+
+.code-mono,
+.code-block {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  letter-spacing: 0.08em;
+}
+
+.auth-code {
+  padding: var(--space-4) var(--space-5);
+  border: var(--stroke-hairline) solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  color: var(--accent-strong);
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
+
+.error-note {
+  padding: var(--space-3) var(--space-4);
+  border: var(--stroke-hairline) solid var(--border-danger);
+  border-radius: var(--radius-md);
+  color: var(--state-danger);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+}
+
+.field .hint,
+.hint {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  line-height: var(--leading-normal);
+}
+
+.field .hint-danger,
+.hint-danger {
+  font-size: var(--text-xs);
+  color: var(--state-danger);
+  line-height: var(--leading-normal);
+}
+
+.field input[aria-invalid='true'],
+.field input[readonly] {
+  border-color: var(--border-danger);
+}
+
+.field input[readonly] {
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+  cursor: not-allowed;
+}
+
+/* ---- 玩家主页 ---- */
+
+.account-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.account-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.account-head h1 {
+  font-size: var(--text-2xl);
+}
+
+.account-grid {
+  display: grid;
+  grid-template-columns: minmax(15rem, 19rem) minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.account-card {
+  position: sticky;
+  top: var(--space-6);
+  align-items: center;
+  text-align: center;
+}
+
+.account-avatar {
+  display: grid;
+  place-items: center;
+  width: 4rem;
+  height: 4rem;
+  border-radius: var(--radius-full);
+  background: var(--bg-overlay);
+  border: var(--stroke-hairline) solid var(--border-default);
+  color: var(--accent-strong);
+  font-size: var(--text-2xl);
+}
+
+.account-card h2 {
+  font-size: var(--text-xl);
+}
+
+.account-badges {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.account-facts {
+  width: 100%;
+  text-align: left;
+}
+
+.account-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.device-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: var(--stroke-hairline) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+}
+
+.device-main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.device-label {
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+}
+
+.confirm-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: var(--stroke-hairline) solid var(--border-danger);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+@media (max-width: 1023px) {
+  .account-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .account-card {
+    position: static;
+  }
+}
+
+@media (max-width: 767px) {
+  .auth-page {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+    padding-top: var(--space-6);
+  }
+
+  .auth-brand {
+    display: none;
+  }
+
+  .auth-panel {
+    justify-self: stretch;
+    max-width: none;
+  }
+}
+
+@media (max-width: 639px) {
+  .auth-page,
+  .account-page {
+    padding: var(--space-6) var(--space-4) var(--space-8);
+  }
+
+  .account-head h1 {
+    font-size: var(--text-xl);
+  }
+
+  .device-row {
+    align-items: flex-start;
+  }
+}
+
+.account-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-2) 0 0;
+}
+
+.account-facts dt {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.account-facts dd {
+  margin: 0;
+  text-align: right;
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
 }

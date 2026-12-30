@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import { registerViaUi } from './helpers/accounts';
 
 test.setTimeout(150_000);
 
@@ -7,11 +8,11 @@ async function openStoryteller(browser: Browser, nickname: string) {
   const page = await context.newPage();
   await page.goto('/');
   await page.getByTestId('nickname').fill(nickname);
-  await page.getByTestId('auth-tab-register').click();
-  await page.getByTestId('auth-username').fill(`ui_${Date.now().toString(36)}`);
-  await page.getByTestId('auth-password').fill('ui-password-1');
-  await page.getByTestId('auth-submit').click();
-  await expect(page.getByTestId('auth-state')).toContainText('已登录');
+  const stamp = Date.now().toString(36);
+  await registerViaUi(page, {
+    nickname: `${nickname}${stamp}`.slice(0, 16),
+    email: `ui_${stamp}@example.com`,
+  });
   return { page, context };
 }
 

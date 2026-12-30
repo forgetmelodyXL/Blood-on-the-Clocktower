@@ -2,7 +2,12 @@ import { cp } from 'node:fs/promises';
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/index.ts', 'src/migrate.ts', 'src/cli/reset-password.ts'],
+  entry: [
+    'src/index.ts',
+    'src/migrate.ts',
+    'src/cli/reset-password.ts',
+    'src/cli/finalize-accounts.ts',
+  ],
   format: ['esm'],
   target: 'node22',
   platform: 'node',

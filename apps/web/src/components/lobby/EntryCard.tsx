@@ -1,7 +1,7 @@
-import { useState, type ComponentProps } from 'react';
+import { useState } from 'react';
 import type * as api from '../../api';
 import { COPY } from '../../lib/copy';
-import { AuthCard } from '../auth/AuthCard';
+import { AccountPanel } from '../auth/AccountPanel';
 import { Badge } from '../ui/Badge';
 import { CreateWizard } from './CreateWizard';
 import { ScriptLibrary } from './ScriptLibrary';
@@ -9,7 +9,6 @@ import { ScriptLibrary } from './ScriptLibrary';
 interface Props {
   me: api.AuthUser | null;
   config: api.AppConfig | null;
-  recoveryCode: string | null;
   nickname: string;
   roomInput: string;
   testRoom: boolean;
@@ -26,9 +25,7 @@ interface Props {
   onNickname: (value: string) => void;
   onRoomInput: (value: string) => void;
   onTestRoom: (value: boolean) => void;
-  onAuth: ComponentProps<typeof AuthCard>['onAuth'];
-  onUpgrade: ComponentProps<typeof AuthCard>['onUpgrade'];
-  onLogout: () => void;
+  onNavigate: (path: string) => void;
   onSelectScript: (id: string) => void;
   onShareScript: (script: api.ScriptSummary) => void;
   onImportText: (value: string) => void;
@@ -172,12 +169,10 @@ export function EntryCard(props: Props) {
         </section>
 
         <div className="entry-side">
-          <AuthCard
+          <AccountPanel
             me={me}
-            recoveryCode={props.recoveryCode}
-            onAuth={props.onAuth}
-            onUpgrade={props.onUpgrade}
-            onLogout={props.onLogout}
+            next={props.roomInput ? `/?room=${props.roomInput}` : '/'}
+            onNavigate={props.onNavigate}
           />
           <section className="panel entry-help">
             <h3>怎么开始</h3>
