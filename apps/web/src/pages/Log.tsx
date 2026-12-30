@@ -7,7 +7,9 @@ import { PHASE_LABEL, channelToneOf, LOG_COPY } from '../lib/copy';
 import { timeOf } from '../lib/format';
 
 const PAGE_SIZE = 50;
-const POLL_MS = 30_000;
+
+/** 轮询节奏集中在这里（方案 §2.18.6：10 秒）；后台退避 30 秒不做（R1）。 */
+const POLL_MS = 10_000;
 
 const KIND_TABS: Array<{ key: LogKind; label: string }> = [
   { key: 'all', label: '全部' },

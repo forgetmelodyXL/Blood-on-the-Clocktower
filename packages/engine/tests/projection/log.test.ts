@@ -86,10 +86,14 @@ describe('对局日志投影（§2.18 / D37 / D38）', () => {
     expect(channels.has('dm:1:2')).toBe(false);
     expect(channels.has('dm:st:3')).toBe(true);
     expect(channels.has('st-announce')).toBe(true);
-    // 玩家侧唯一的行动类条目是"自己的牌"，看不到任何他人的行动。
+    // 玩家侧的行动类只有"自己的牌"与"你被唤醒"（D46），看不到任何他人的行动。
     const actions = player.filter((entry) => entry.kind === 'action');
-    expect(actions).toHaveLength(1);
-    expect(actions[0]!.text.startsWith('你拿到了一张牌')).toBe(true);
+    expect(actions.some((entry) => entry.text.startsWith('你拿到了一张牌'))).toBe(true);
+    expect(
+      actions.every(
+        (entry) => entry.text.startsWith('你拿到了一张牌') || entry.text === '你被唤醒',
+      ),
+    ).toBe(true);
 
     // 同一局：说书人能看到全部私聊、标记与身份类条目。
     const st = logOf(state, events, { kind: 'st' });
@@ -375,6 +379,51 @@ describe('对局日志投影（§2.18 / D37 / D38）', () => {
     expect(
       logOf(state, events, { kind: 'st' }).some((entry) =>
         entry.text.startsWith('你收到的夜间信息'),
+      ),
+    ).toBe(false);
+  });
+
+  it('PlayerWoken：只给该座位「你被唤醒」，同夜有信息则不生成（D46）', () => {
+    const run = (note?: string) => {
+      let state = dealtGame();
+      const events: GameEvent[] = [];
+      const target = state.nightQueue.find((step) => step.seatIndex !== null);
+      if (!target) throw new Error('测试剧本没有带座位的夜序步骤');
+      for (let guard = 0; guard < 20 && state.phase === 'night'; guard += 1) {
+        const pending = state.nightQueue.find((step) => step.status === 'pending');
+        if (!pending) break;
+        const payload = pending.id === target.id && note ? { note } : {};
+        const result = act(state, 'st', 'night.next', payload, { now: 2_000 + guard });
+        if (!result.ok) throw new Error(result.error.code);
+        events.push(...result.events);
+        state = result.state;
+        if (pending.id === target.id) break;
+      }
+      return { state, events, seat: target.seatIndex! };
+    };
+
+    const plain = run();
+    const own = logOf(plain.state, plain.events, { kind: 'player', seat: plain.seat }).filter(
+      (entry) => entry.text === '你被唤醒',
+    );
+    expect(own).toHaveLength(1);
+    expect(own[0]).toMatchObject({ kind: 'action', mine: true });
+
+    const other = plain.seat === 1 ? 2 : 1;
+    expect(
+      logOf(plain.state, plain.events, { kind: 'player', seat: other }).some(
+        (entry) => entry.text === '你被唤醒',
+      ),
+    ).toBe(false);
+    expect(
+      logOf(plain.state, plain.events, { kind: 'st' }).some((entry) => entry.text === '你被唤醒'),
+    ).toBe(false);
+
+    // 同一步骤投递了信息：只留「你收到的夜间信息」，不再生成唤醒条目。
+    const withInfo = run('你是占卜师');
+    expect(
+      logOf(withInfo.state, withInfo.events, { kind: 'player', seat: withInfo.seat }).some(
+        (entry) => entry.text === '你被唤醒',
       ),
     ).toBe(false);
   });

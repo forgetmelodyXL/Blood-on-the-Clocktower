@@ -12,6 +12,7 @@ import {
   type LogEntry,
   type LogPage,
   type LogQuery,
+  type Phase,
   type Viewer,
 } from '@botc/contracts';
 import {
@@ -120,7 +121,7 @@ export class GameStore {
   async init(): Promise<void> {
     const stored = await this.options.scripts.ensureBuiltin(tbScript);
     this.scripts.set(stored.id, { stored, rules: toScriptRules(stored.definition) });
-    const active = await this.options.games.listActive();
+    const active = await this.options.games.list(false);
     for (const record of active) {
       try {
         await this.restore(record);
@@ -452,8 +453,8 @@ export class GameStore {
         error: { code: 'AUTH_FORBIDDEN', message: '只有参与者可以查看进行中的对局日志' },
       };
     }
-    const phaseEvents = await this.options.games.loadPhaseEvents(live.state.id);
-    const ctx = logContextOf(live.state, viewer, live.script, phaseEvents);
+    const auxEvents = await this.options.games.loadLogAuxEvents(live.state.id);
+    const ctx = logContextOf(live.state, viewer, live.script, auxEvents);
     const context = {
       roomCode: live.state.roomCode,
       scriptName: live.script.name,
@@ -584,6 +585,28 @@ export class GameStore {
       if (events.length < window && chats.length < window) break;
     }
     return Math.min(count, 99);
+  }
+
+  /** 大厅列表（D47）：默认不含已结束，`status=all` 才含；只下发房间卡片需要的字段。 */
+  async listGames(includeEnded: boolean): Promise<
+    Array<{
+      gameId: string;
+      roomCode: string;
+      scriptId: string;
+      phase: Phase;
+      day: number;
+      status: string;
+    }>
+  > {
+    const records = await this.options.games.list(includeEnded);
+    return records.map((record) => ({
+      gameId: record.id,
+      roomCode: record.roomCode,
+      scriptId: record.scriptId,
+      phase: record.phase,
+      day: record.day,
+      status: record.status,
+    }));
   }
 
   async script(scriptId: string, userId: string | null): Promise<StoredScript | null> {

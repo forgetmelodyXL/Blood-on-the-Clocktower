@@ -309,3 +309,42 @@ describe('状态机骨架', () => {
     });
   });
 });
+
+describe('终态 game.end（D47）', () => {
+  it('只有说书人可以结束：写 GameEnded 并进入 ended', () => {
+    const state = toDay();
+    expect(act(state, 'p1', 'game.end')).toMatchObject({
+      ok: false,
+      error: { code: 'AUTH_FORBIDDEN' },
+    });
+
+    const result = act(state, 'st', 'game.end', {}, { now: 9_999 });
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.state.phase).toBe('ended');
+    const ended = result.events.find((event) => event.type === 'GameEnded');
+    expect(ended?.payload).toEqual({ endedBy: 'st', endedAt: 9_999 });
+    expect(result.state.timer).toBeNull();
+  });
+
+  it('结束后全只读：写命令 GAME_ENDED，重复结束 GAME_ALREADY_ENDED', () => {
+    const ended = must(toDay(), 'st', 'game.end');
+    expect(act(ended, 'st', 'chat.send', { channel: 'public', text: '还在吗' })).toMatchObject({
+      ok: false,
+      error: { code: 'GAME_ENDED' },
+    });
+    expect(
+      act(ended, 'st', 'st.token.add', {
+        seat: 1,
+        token: { kind: 'poisoned', expiresAt: 'dawn' },
+      }),
+    ).toMatchObject({ ok: false, error: { code: 'GAME_ENDED' } });
+    expect(act(ended, 'st', 'night.next')).toMatchObject({
+      ok: false,
+      error: { code: 'GAME_ENDED' },
+    });
+    expect(act(ended, 'st', 'game.end')).toMatchObject({
+      ok: false,
+      error: { code: 'GAME_ALREADY_ENDED' },
+    });
+  });
+});

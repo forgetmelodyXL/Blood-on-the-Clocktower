@@ -9,6 +9,7 @@ export const ERROR_TEXT: Record<ErrorCode, string> = {
   AUTH_FORBIDDEN: '没有权限执行该操作',
   GAME_NOT_FOUND: '房间不存在或已散场',
   GAME_ENDED: '对局已结束',
+  GAME_ALREADY_ENDED: '对局已经结束',
   PHASE_NOT_ALLOWED: '当前阶段不能这么做',
   SETTINGS_LOCKED: '房间设置已锁定',
   SCRIPT_LOCKED: '剧本已锁定',

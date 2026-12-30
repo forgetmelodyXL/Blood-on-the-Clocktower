@@ -256,8 +256,9 @@ function applyEvent(state: GameTruth, event: GameEvent): void {
     case 'TimerCleared':
       state.timer = null;
       return;
+    case 'PlayerWoken':
     case 'GameEnded':
-      state.winner = { ...event.payload.winner };
+      // 终态由 `PhaseChanged(ended)` 表达；唤醒只影响个人日志，二者都不改状态。
       return;
     default: {
       const unknown: never = event;

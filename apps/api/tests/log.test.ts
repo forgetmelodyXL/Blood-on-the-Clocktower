@@ -358,4 +358,80 @@ describe('对局日志接口（§2.18 / D37 / D38）', () => {
       '我刚才耳语了几句',
     ]);
   });
+
+  it('game.end：ST 专属终态，结束后非参与者可读日志、写命令被拒（D47）', async () => {
+    const st = await registerAccount(server.app, 'log_end');
+    const created = await server.app.inject({
+      method: 'POST',
+      url: '/api/games',
+      headers: { cookie: st.cookie },
+      payload: { nickname: 'ST' },
+    });
+    const { gameId, roomCode } = created.json<{ gameId: string; roomCode: string }>();
+
+    const session = await server.app.inject({
+      method: 'POST',
+      url: '/api/session',
+      payload: { nickname: 'P1' },
+    });
+    const p1 = cookieOf(session.headers);
+    await server.app.inject({
+      method: 'POST',
+      url: `/api/games/${roomCode}/join`,
+      headers: { cookie: p1 },
+      payload: { nickname: 'P1' },
+    });
+    await server.app.inject({
+      method: 'POST',
+      url: `/api/games/${gameId}/seat`,
+      headers: { cookie: p1 },
+      payload: { seat: 1 },
+    });
+    // 只有该局说书人可以结束。
+    const denied = await command(p1, gameId, 'game.end');
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json<{ error: { code: string } }>().error.code).toBe('AUTH_FORBIDDEN');
+
+    const ended = await command(st.cookie, gameId, 'game.end');
+    expect(ended.statusCode).toBe(200);
+    expect(ended.json<{ view: { phase: string } }>().view.phase).toBe('ended');
+
+    // 结束后全只读：写命令 GAME_ENDED，重复结束 GAME_ALREADY_ENDED。
+    const write = await command(st.cookie, gameId, 'chat.send', {
+      channel: 'public',
+      text: '还能说话吗',
+    });
+    expect(write.statusCode).toBe(409);
+    expect(write.json<{ error: { code: string } }>().error.code).toBe('GAME_ENDED');
+    const again = await command(st.cookie, gameId, 'game.end');
+    expect(again.json<{ error: { code: string } }>().error.code).toBe('GAME_ALREADY_ENDED');
+
+    // 读接口正常（D42：已结束的对局对非参与者开放公共条目）。
+    const view = await server.app.inject({
+      method: 'GET',
+      url: `/api/games/${gameId}/view`,
+      headers: { cookie: st.cookie },
+    });
+    expect(view.statusCode).toBe(200);
+
+    const outsiderSession = await server.app.inject({
+      method: 'POST',
+      url: '/api/session',
+      payload: { nickname: 'OUT2' },
+    });
+    const outsider = await fetchLog(cookieOf(outsiderSession.headers), gameId, '?limit=200');
+    expect(outsider.status).toBe(200);
+    expect(outsider.body.entries.length).toBeGreaterThan(0);
+    expect(outsider.body.entries.every((entry) => !entry.channel?.startsWith('dm:'))).toBe(true);
+
+    // 大厅：默认不含已结束，status=all 才含。
+    const active = await server.app.inject({ method: 'GET', url: '/api/games' });
+    expect(
+      active.json<{ games: Array<{ gameId: string }> }>().games.some((g) => g.gameId === gameId),
+    ).toBe(false);
+    const all = await server.app.inject({ method: 'GET', url: '/api/games?status=all' });
+    expect(
+      all.json<{ games: Array<{ gameId: string }> }>().games.some((g) => g.gameId === gameId),
+    ).toBe(true);
+  });
 });

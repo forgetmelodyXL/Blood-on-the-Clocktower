@@ -134,6 +134,11 @@ export function logSummary(
         refs: { seat: event.payload.seat },
       };
     }
+    case 'PlayerWoken': {
+      // 唤醒只给该座位，且不带角色/步骤名；与同夜的信息条目在投影期去重（D46）。
+      if (viewer.kind !== 'player' || viewer.seat !== event.payload.seat) return null;
+      return { text: '你被唤醒' };
+    }
     case 'NominationMade': {
       const { nominatorSeat, nomineeSeat, kind } = event.payload;
       const verb = kind === 'exile' ? '发起驱逐' : '提名';
@@ -211,9 +216,7 @@ export function logSummary(
     case 'TimerCleared':
       return { text: '计时已清除' };
     case 'GameEnded':
-      return {
-        text: `对局结束：${event.payload.winner.team === 'good' ? '好人' : '邪恶'}阵营获胜（${event.payload.winner.reason}）`,
-      };
+      return { text: '对局结束（由说书人结束）' };
     default:
       return null;
   }
@@ -229,6 +232,7 @@ function eventSeats(event: GameEvent): number[] {
     case 'SeatDied':
     case 'RoleAssigned':
     case 'NightInfoDelivered':
+    case 'PlayerWoken':
       return [event.payload.seat];
     case 'NightStepResolved':
       return event.payload.seatIndex === null ? [] : [event.payload.seatIndex];
@@ -255,6 +259,7 @@ function eventKind(event: GameEvent): LogEntry['kind'] {
     case 'RoleAssigned':
     case 'NightStepResolved':
     case 'NightInfoDelivered':
+    case 'PlayerWoken':
     case 'TokenAdded':
       return 'action';
     default:
@@ -325,27 +330,39 @@ export interface LogContext {
   script: ScriptRules;
   checkpoints: LogCheckpoint[];
   seatOfUser: Map<string, number>;
+  /** 已有夜间信息的 `座位:夜` 集合：同夜不再生成「你被唤醒」（D46 去重）。 */
+  infoKeys: Set<string>;
 }
 
 export function logContextOf(
   truth: GameTruth,
   viewer: Viewer,
   script: ScriptRules,
-  phaseEvents: GameEvent[],
+  auxEvents: GameEvent[],
 ): LogContext {
   const seatOfUser = new Map<string, number>();
   for (const seat of truth.seats) {
     if (seat.userId) seatOfUser.set(seat.userId, seat.index);
   }
-  return { truth, viewer, script, checkpoints: checkpointsOf(phaseEvents), seatOfUser };
+  const checkpoints = checkpointsOf(auxEvents.filter((event) => event.type === 'PhaseChanged'));
+  const infoKeys = new Set<string>();
+  for (const event of auxEvents) {
+    if (event.type !== 'NightInfoDelivered') continue;
+    const { day } = locate(checkpoints, event.at, event.seq);
+    infoKeys.add(`${event.payload.seat}:${day}`);
+  }
+  return { truth, viewer, script, checkpoints, seatOfUser, infoKeys };
 }
 
 export function projectEventRow(ctx: LogContext, event: GameEvent): LogEntry | null {
   if (event.type === 'ChatMessageSent') return null;
   if (!isVisibleTo(event, ctx.viewer, ctx.truth.settings)) return null;
+  const { day, phase } = locate(ctx.checkpoints, event.at, event.seq);
+  if (event.type === 'PlayerWoken' && ctx.infoKeys.has(`${event.payload.seat}:${day}`)) {
+    return null;
+  }
   const summary = logSummary(event, ctx.viewer, ctx.script);
   if (!summary) return null;
-  const { day, phase } = locate(ctx.checkpoints, event.at, event.seq);
   const actorSeat = event.actorUserId ? ctx.seatOfUser.get(event.actorUserId) : undefined;
   const seats = eventSeats(event);
   const mine =
@@ -420,7 +437,9 @@ export function projectLog(
     truth,
     viewer,
     script,
-    input.events.filter((event) => event.type === 'PhaseChanged'),
+    input.events.filter(
+      (event) => event.type === 'PhaseChanged' || event.type === 'NightInfoDelivered',
+    ),
   );
   const entries: LogEntry[] = [];
   for (const event of input.events) {

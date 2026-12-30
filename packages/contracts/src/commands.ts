@@ -26,6 +26,7 @@ export const COMMAND_TYPES = [
   'game.settings.update',
   'timer.set',
   'timer.clear',
+  'game.end',
   'test.bot.add',
   'test.bot.remove',
 ] as const;
@@ -63,6 +64,7 @@ export const COMMAND_PAYLOADS = {
   'game.deal': z.object({ assignments: z.array(DealAssignmentSchema).optional() }).strict(),
   'night.next': z.object({ note: z.string().max(500).optional() }).strict(),
   'phase.advance': empty,
+  'game.end': empty,
   'nomination.make': z.object({ nominee: z.number().int().positive() }).strict(),
   'vote.cast': z.object({ kind: z.enum(['for', 'against']).optional() }).strict(),
   'vote.resolve': empty,

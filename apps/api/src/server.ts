@@ -786,6 +786,12 @@ export async function buildServer(options: {
     return { ok: true, user: publicUser(user) };
   });
 
+  app.get('/api/games', async (request) => {
+    // 大厅默认只列进行中（D47）；`status=all` 用于历史局入口。
+    const query = request.query as { status?: string };
+    return { ok: true, games: await store.listGames(query.status === 'all') };
+  });
+
   app.post('/api/games', async (request, reply) => {
     const parsed = CreateBody.safeParse(request.body);
     if (!parsed.success) {

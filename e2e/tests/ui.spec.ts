@@ -253,6 +253,50 @@ test('hidden 耳语：第三方看不到耳语系统消息', async ({ browser })
   }
 });
 
+test('结束对局：ST 专属终态，结束后非参与者可查看日志、写命令被拒（D47）', async ({ browser }) => {
+  const st = await openStoryteller(browser, '说书人');
+  await st.page.getByTestId('test-room').check();
+  const roomCode = await createRoom(st.page);
+  const p1 = await joinRoom(browser, roomCode, '玩家甲', 1);
+
+  // 命令通途按 gameId 寻址：从大厅列表拿一次 id（房间码只在读接口上兼容）。
+  const list = await st.page.request.get('/api/games');
+  const { games } = (await list.json()) as {
+    games: Array<{ gameId: string; roomCode: string }>;
+  };
+  const gameId = games.find((game) => game.roomCode === roomCode)?.gameId;
+  expect(gameId).toBeTruthy();
+
+  const ended = await st.page.request.post(`/api/games/${gameId}/commands`, {
+    data: { id: 'e2e-end-1', type: 'game.end', payload: {} },
+  });
+  expect(ended.ok()).toBeTruthy();
+
+  // 结束后写命令一律 409（GAME_ENDED）。
+  const rejected = await st.page.request.post(`/api/games/${gameId}/commands`, {
+    data: {
+      id: 'e2e-end-2',
+      type: 'chat.send',
+      payload: { channel: 'public', text: '还能说吗' },
+    },
+  });
+  expect(rejected.status()).toBe(409);
+
+  // 非参与者（另一个登录用户）打开日志页：可读公共条目，不出现 403 卡。
+  // 用游客会话而不是注册账号：注册有「每 IP 5 次/小时」限流，整条 e2e 不该消耗额度。
+  const outsider = await browser.newContext();
+  const guest = await outsider.request.post('/api/session', { data: { nickname: '路人' } });
+  expect(guest.ok()).toBeTruthy();
+  const page = await outsider.newPage();
+  await page.goto(`/g/${roomCode}/log`);
+  await expect(page.getByTestId('log-entry').first()).toBeVisible();
+  await expect(page.getByTestId('log-forbidden')).toHaveCount(0);
+
+  for (const context of [st.context, p1.context, outsider]) {
+    await context.close();
+  }
+});
+
 /**
  * 响应式与缩放矩阵（《响应式与缩放策略 v1.0》§8.2 / §8.3）。
  *

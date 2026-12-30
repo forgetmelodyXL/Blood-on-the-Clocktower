@@ -168,9 +168,11 @@ export class GameRepository implements GamePersistence {
     return row ? toRecord(row) : null;
   }
 
-  async listActive(): Promise<GameSnapshot[]> {
+  async list(includeEnded: boolean): Promise<GameSnapshot[]> {
     const result = await this.pool.query<GameRow>(
-      "SELECT * FROM games WHERE status IN ('lobby', 'playing') ORDER BY created_at",
+      includeEnded
+        ? 'SELECT * FROM games ORDER BY created_at'
+        : "SELECT * FROM games WHERE status IN ('lobby', 'playing') ORDER BY created_at",
     );
     return result.rows.map(toRecord);
   }
@@ -268,10 +270,10 @@ export class GameRepository implements GamePersistence {
     }));
   }
 
-  async loadPhaseEvents(gameId: string): Promise<GameEvent[]> {
+  async loadLogAuxEvents(gameId: string): Promise<GameEvent[]> {
     const result = await this.pool.query<EventRow>(
       `SELECT seq, type, payload, actor_user_id, visibility, at FROM events
-       WHERE game_id = $1 AND type = 'PhaseChanged'
+       WHERE game_id = $1 AND type IN ('PhaseChanged', 'NightInfoDelivered')
        ORDER BY seq`,
       [gameId],
     );
