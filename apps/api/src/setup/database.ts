@@ -14,7 +14,7 @@ export type DbFailureReason =
   | 'unknown';
 
 export type DbTestResult =
-  | { ok: true; serverVersion: string; latencyMs: number }
+  | { ok: true; serverVersion: string; latencyMs: number; databaseExists: boolean }
   | { ok: false; reason: DbFailureReason; message: string };
 
 export type DbInitResult =
@@ -67,31 +67,56 @@ export async function testConnection(config: SetupDbConfig): Promise<DbTestResul
   const client = clientOf(config);
   try {
     await client.connect();
-    const result = await client.query<{ version: string; major: string }>(
-      "SELECT version() AS version, current_setting('server_version_num') AS major",
-    );
-    const major = Number(result.rows[0]?.major ?? '0') / 10_000;
-    if (Number.isFinite(major) && major > 0 && major < MIN_PG_MAJOR) {
-      return {
-        ok: false,
-        reason: 'version',
-        message: `需要 PostgreSQL ≥ ${MIN_PG_MAJOR}，当前为 ${Math.floor(major)}`,
-      };
-    }
-    return {
-      ok: true,
-      serverVersion: (result.rows[0]?.version ?? 'PostgreSQL').split(' ').slice(0, 2).join(' '),
-      latencyMs: Date.now() - startedAt,
-    };
+    return await readVersion(client, true, startedAt);
   } catch (error) {
+    // 库还没建时凭据可能完全正确：连 `postgres` 复核一次，交给 db/init 建库。
+    if (classifyDbError(error) === 'database-missing') {
+      const fallback = clientOf(config, 'postgres');
+      try {
+        await fallback.connect();
+        return await readVersion(fallback, false, startedAt);
+      } catch (fallbackError) {
+        return {
+          ok: false,
+          reason: classifyDbError(fallbackError),
+          message: errorMessage(fallbackError),
+        };
+      } finally {
+        await fallback.end().catch(() => undefined);
+      }
+    }
     return {
       ok: false,
       reason: classifyDbError(error),
-      message: error instanceof Error ? error.message : '数据库连接失败',
+      message: errorMessage(error),
     };
   } finally {
     await client.end().catch(() => undefined);
   }
+}
+
+async function readVersion(
+  client: InstanceType<typeof Client>,
+  databaseExists: boolean,
+  startedAt: number,
+): Promise<DbTestResult> {
+  const result = await client.query<{ version: string; major: string }>(
+    "SELECT version() AS version, current_setting('server_version_num') AS major",
+  );
+  const major = Number(result.rows[0]?.major ?? '0') / 10_000;
+  if (Number.isFinite(major) && major > 0 && major < MIN_PG_MAJOR) {
+    return {
+      ok: false,
+      reason: 'version',
+      message: `需要 PostgreSQL ≥ ${MIN_PG_MAJOR}，当前为 ${Math.floor(major)}`,
+    };
+  }
+  return {
+    ok: true,
+    serverVersion: (result.rows[0]?.version ?? 'PostgreSQL').split(' ').slice(0, 2).join(' '),
+    latencyMs: Date.now() - startedAt,
+    databaseExists,
+  };
 }
 
 /**

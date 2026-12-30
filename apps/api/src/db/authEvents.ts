@@ -23,8 +23,8 @@ export interface AdminAuditMeta {
   actorUserId?: string | null;
   /** 被操作的账号。 */
   targetUserId?: string | null;
-  /** 禁用原因/启用备注（已由调用方裁剪长度）。 */
-  detail?: string | null;
+  /** 仅禁用操作记录原因（v1.24，2–100 字）。 */
+  reason?: string | null;
 }
 
 /**
@@ -41,7 +41,7 @@ export class AuthEventRepository {
     meta: AdminAuditMeta = {},
   ): Promise<void> {
     await this.pool.query(
-      `INSERT INTO auth_events (user_id, ip, kind, actor_user_id, target_user_id, detail)
+      `INSERT INTO auth_events (user_id, ip, kind, actor_user_id, target_user_id, reason)
        VALUES ($1, $2, $3, $4, $5, $6)`,
       [
         userId,
@@ -49,7 +49,7 @@ export class AuthEventRepository {
         kind,
         meta.actorUserId ?? null,
         meta.targetUserId ?? null,
-        meta.detail ?? null,
+        meta.reason ?? null,
       ],
     );
   }

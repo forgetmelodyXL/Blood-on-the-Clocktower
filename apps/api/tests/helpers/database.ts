@@ -10,6 +10,8 @@ const { Pool } = pg;
 
 export interface TestDatabase {
   pool: PgPool;
+  /** 实际连接串：setup 用例用它填 db/test 表单。 */
+  url: string;
   stop(): Promise<void>;
 }
 
@@ -24,6 +26,7 @@ export async function startTestDatabase(port = 55439): Promise<TestDatabase> {
     await runMigrations(pool);
     return {
       pool,
+      url: external,
       async stop() {
         await pool.end();
       },
@@ -49,6 +52,7 @@ export async function startTestDatabase(port = 55439): Promise<TestDatabase> {
   await runMigrations(pool);
   return {
     pool,
+    url,
     async stop() {
       await pool.end();
       await embedded.stop();

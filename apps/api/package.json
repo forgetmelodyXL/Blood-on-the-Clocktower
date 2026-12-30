@@ -12,7 +12,8 @@
     "test": "vitest run",
     "reset-password": "node dist/cli/reset-password.js",
     "accounts:finalize": "tsx src/cli/finalize-accounts.ts",
-    "test:auth": "vitest run tests/auth.test.ts"
+    "test:auth": "vitest run tests/auth.test.ts",
+    "test:admin": "vitest run tests/admin.test.ts tests/setup.test.ts"
   },
   "dependencies": {
     "@botc/content": "workspace:*",

@@ -114,6 +114,34 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:auth
 
+  test-admin:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: botc
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d botc"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/botc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # setup 模式 + 超级管理员（§2.19/§2.20）：迁移、建库、token 失败退出、禁用联动。
+      - run: pnpm test:admin
+
   build-e2e:
     runs-on: ubuntu-latest
     services:

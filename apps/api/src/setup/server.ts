@@ -153,22 +153,31 @@ export async function buildSetupServer(options: SetupServerOptions): Promise<{
       .code(ERROR_STATUS[code])
       .send({ ok: false, error: { code, message, ...(details ? { details } : {}) } });
 
-  const rejectToken = async (request: FastifyRequest, reply: FastifyReply) => {
+  /** 返回 true 表示已拒绝并写好响应；调用方直接 return，避免重复 send。 */
+  const rejectToken = async (request: FastifyRequest, reply: FastifyReply): Promise<boolean> => {
     const query = request.query as Record<string, unknown> | undefined;
     const body = request.body as Record<string, unknown> | undefined;
     if (query && typeof query === 'object' && 'token' in query) {
       await options.token.verify(undefined);
-      return setupError(reply, 'SETUP_TOKEN_INVALID', '口令不正确或已过期');
+      setupError(reply, 'SETUP_TOKEN_INVALID', '口令不正确或已过期');
+      return true;
     }
     if (body && typeof body === 'object' && !Array.isArray(body) && 'token' in body) {
       await options.token.verify(undefined);
-      return setupError(reply, 'SETUP_TOKEN_INVALID', '口令不正确或已过期');
+      setupError(reply, 'SETUP_TOKEN_INVALID', '口令不正确或已过期');
+      return true;
     }
     const value = tokenHeader(request);
-    if (!value) return setupError(reply, 'SETUP_TOKEN_REQUIRED', '缺少安装口令');
+    if (!value) {
+      setupError(reply, 'SETUP_TOKEN_REQUIRED', '缺少安装口令');
+      return true;
+    }
     const verified = await options.token.verify(value);
-    if (!verified.ok) return setupError(reply, 'SETUP_TOKEN_INVALID', '口令不正确或已过期');
-    return null;
+    if (!verified.ok) {
+      setupError(reply, 'SETUP_TOKEN_INVALID', '口令不正确或已过期');
+      return true;
+    }
+    return false;
   };
 
   const clientIp = (request: FastifyRequest) => request.ip ?? 'unknown';
@@ -203,8 +212,7 @@ export async function buildSetupServer(options: SetupServerOptions): Promise<{
     if (!setupLimiter.hit(`setup:${clientIp(request)}`, { limit: 10, windowMs: 60_000 })) {
       return setupError(reply, 'RATE_LIMITED', '尝试过于频繁，请稍后再试');
     }
-    const rejected = await rejectToken(request, reply);
-    if (rejected) return rejected;
+    if (await rejectToken(request, reply)) return;
     return { ok: true };
   });
 
@@ -212,8 +220,7 @@ export async function buildSetupServer(options: SetupServerOptions): Promise<{
     if (!dbLimiter.hit(`db:${clientIp(request)}`, { limit: 5, windowMs: 60_000 })) {
       return setupError(reply, 'RATE_LIMITED', '尝试过于频繁，请稍后再试');
     }
-    const rejected = await rejectToken(request, reply);
-    if (rejected) return rejected;
+    if (await rejectToken(request, reply)) return;
     const parsed = DbBody.safeParse(request.body);
     if (!parsed.success) {
       return setupError(reply, 'INVALID_COMMAND', '数据库连接参数不合法');
@@ -228,15 +235,19 @@ export async function buildSetupServer(options: SetupServerOptions): Promise<{
       );
     }
     state.tested = parsed.data;
-    return { ok: true, serverVersion: result.serverVersion, latencyMs: result.latencyMs };
+    return {
+      ok: true,
+      serverVersion: result.serverVersion,
+      latencyMs: result.latencyMs,
+      databaseExists: result.databaseExists,
+    };
   });
 
   app.post('/api/setup/db/init', async (request, reply) => {
     if (!setupLimiter.hit(`setup:${clientIp(request)}`, { limit: 10, windowMs: 60_000 })) {
       return setupError(reply, 'RATE_LIMITED', '尝试过于频繁，请稍后再试');
     }
-    const rejected = await rejectToken(request, reply);
-    if (rejected) return rejected;
+    if (await rejectToken(request, reply)) return;
     if (state.migrated) {
       return { ok: true, migrated: false, migrations: 0, alreadyInitialized: true };
     }
@@ -270,8 +281,7 @@ export async function buildSetupServer(options: SetupServerOptions): Promise<{
     if (!setupLimiter.hit(`setup:${clientIp(request)}`, { limit: 10, windowMs: 60_000 })) {
       return setupError(reply, 'RATE_LIMITED', '尝试过于频繁，请稍后再试');
     }
-    const rejected = await rejectToken(request, reply);
-    if (rejected) return rejected;
+    if (await rejectToken(request, reply)) return;
     const tested = state.tested;
     if (!state.migrated || !tested) {
       return setupError(reply, 'INVALID_COMMAND', '请先完成建库与迁移');
@@ -323,8 +333,7 @@ export async function buildSetupServer(options: SetupServerOptions): Promise<{
     if (!setupLimiter.hit(`setup:${clientIp(request)}`, { limit: 10, windowMs: 60_000 })) {
       return setupError(reply, 'RATE_LIMITED', '尝试过于频繁，请稍后再试');
     }
-    const rejected = await rejectToken(request, reply);
-    if (rejected) return rejected;
+    if (await rejectToken(request, reply)) return;
     const tested = state.tested;
     const adminUserId = state.adminUserId;
     if (!state.migrated || !tested) {

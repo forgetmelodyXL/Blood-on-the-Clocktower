@@ -14,6 +14,8 @@ export interface AdminUserRow {
   role: UserRole;
   status: AdminUserStatus;
   disabledAt: number | null;
+  /** 最近一条 `admin.user.disabled` 的原因；仅禁用状态下发（v1.24）。 */
+  disabledReason: string | null;
   lastLoginAt: number | null;
   createdAt: number;
   sessionCount: number;
@@ -30,7 +32,7 @@ export interface AdminAuditRow {
   kind: string;
   actorNickname: string | null;
   targetNickname: string | null;
-  detail: string | null;
+  reason: string | null;
   ip: string | null;
   createdAt: number;
 }
@@ -45,6 +47,7 @@ interface UserListSqlRow {
   email: string | null;
   role: UserRole;
   disabled_at: Date | null;
+  disabled_reason: string | null;
   last_login_at: Date | null;
   created_at: Date;
   created_at_ms: string | number;
@@ -69,11 +72,13 @@ export class AdminRepository {
     cursor: { createdAt: string; id: string } | null;
     limit: number;
   }): Promise<AdminUserPage> {
-    const params: unknown[] = [query.q];
+    const params: unknown[] = [];
     const clauses = [`u.kind = 'account'`];
     if (query.q) {
       params.push(query.q);
-      clauses.push(`(u.nickname ILIKE $${params.length} || '%' OR lower(u.email) LIKE lower($${params.length}) || '%')`);
+      clauses.push(
+        `(u.nickname ILIKE $${params.length} || '%' OR lower(u.email) LIKE lower($${params.length}) || '%')`,
+      );
     }
     if (query.status === 'active') clauses.push('u.disabled_at IS NULL');
     if (query.status === 'disabled') clauses.push('u.disabled_at IS NOT NULL');
@@ -86,7 +91,12 @@ export class AdminRepository {
       `SELECT u.id, u.nickname, u.email, u.role, u.disabled_at, u.last_login_at,
               u.created_at, u.created_at::text AS created_at_text,
               (extract(epoch FROM u.created_at) * 1000)::bigint AS created_at_ms,
-              (SELECT count(*)::int FROM sessions s WHERE s.user_id = u.id) AS session_count
+              (SELECT count(*)::int FROM sessions s WHERE s.user_id = u.id) AS session_count,
+              (SELECT e.reason
+                 FROM auth_events e
+                WHERE e.target_user_id = u.id AND e.kind = 'admin.user.disabled'
+                ORDER BY e.created_at DESC, e.id DESC
+                LIMIT 1) AS disabled_reason
          FROM users u
         WHERE ${clauses.join(' AND ')}
         ORDER BY u.created_at DESC, u.id DESC
@@ -103,15 +113,14 @@ export class AdminRepository {
         role: row.role,
         status: row.disabled_at ? 'disabled' : 'active',
         disabledAt: row.disabled_at ? row.disabled_at.getTime() : null,
+        disabledReason: row.disabled_at ? row.disabled_reason : null,
         lastLoginAt: row.last_login_at ? row.last_login_at.getTime() : null,
         createdAt: Number(row.created_at_ms),
         sessionCount: Number(row.session_count),
         createdAtCursor: row.created_at_text,
       })),
       nextCursor:
-        result.rows.length > query.limit && last
-          ? `${last.createdAtCursor}|${last.id}`
-          : null,
+        result.rows.length > query.limit && last ? `${last.created_at_text}|${last.id}` : null,
     };
   }
 
@@ -124,6 +133,7 @@ export class AdminRepository {
   async disable(input: {
     actorId: string;
     targetId: string;
+    reason: string;
     ip: string | null;
   }): Promise<AdminMutationResult> {
     const client = await this.pool.connect();
@@ -172,7 +182,14 @@ export class AdminRepository {
         [input.targetId, input.actorId],
       );
       const sessions = await this.deleteSessions(client, input.targetId);
-      await this.audit(client, 'admin.user.disabled', input.actorId, input.targetId, input.ip);
+      await this.writeAudit(
+        client,
+        'admin.user.disabled',
+        input.actorId,
+        input.targetId,
+        input.ip,
+        input.reason,
+      );
       await client.query('COMMIT');
       return {
         ok: true,
@@ -191,7 +208,6 @@ export class AdminRepository {
   async enable(input: {
     actorId: string;
     targetId: string;
-    note: string | null;
     ip: string | null;
   }): Promise<AdminMutationResult> {
     const client = await this.pool.connect();
@@ -209,13 +225,13 @@ export class AdminRepository {
         await client.query('ROLLBACK');
         return failed('USER_NOT_FOUND', '用户不存在');
       }
-      await this.audit(
+      await this.writeAudit(
         client,
         'admin.user.enabled',
         input.actorId,
         input.targetId,
         input.ip,
-        input.note,
+        null,
       );
       await client.query('COMMIT');
       return { ok: true, revokedSessions: 0, waitingRoomIds: [] };
@@ -246,12 +262,13 @@ export class AdminRepository {
         return failed('USER_NOT_FOUND', '用户不存在');
       }
       const sessions = await this.deleteSessions(client, input.targetId);
-      await this.audit(
+      await this.writeAudit(
         client,
         'admin.user.force_logout',
         input.actorId,
         input.targetId,
         input.ip,
+        null,
       );
       await client.query('COMMIT');
       return { ok: true, revokedSessions: sessions, waitingRoomIds: [] };
@@ -266,13 +283,13 @@ export class AdminRepository {
   async audit(limit: number): Promise<AdminAuditRow[]> {
     const result = await this.pool.query<{
       kind: string;
-      detail: string | null;
+      reason: string | null;
       ip: string | null;
       created_at_ms: string | number;
       actor_nickname: string | null;
       target_nickname: string | null;
     }>(
-      `SELECT e.kind, e.detail, e.ip,
+      `SELECT e.kind, e.reason, e.ip,
               (extract(epoch FROM e.created_at) * 1000)::bigint AS created_at_ms,
               a.nickname AS actor_nickname,
               t.nickname AS target_nickname
@@ -288,7 +305,7 @@ export class AdminRepository {
       kind: row.kind,
       actorNickname: row.actor_nickname,
       targetNickname: row.target_nickname,
-      detail: row.detail,
+      reason: row.reason,
       ip: row.ip,
       createdAt: Number(row.created_at_ms),
     }));
@@ -299,18 +316,18 @@ export class AdminRepository {
     return result.rowCount ?? 0;
   }
 
-  private async audit(
+  private async writeAudit(
     client: PoolClient,
     kind: string,
     actorId: string,
     targetId: string,
     ip: string | null,
-    detail: string | null = null,
+    reason: string | null = null,
   ): Promise<void> {
     await client.query(
-      `INSERT INTO auth_events (user_id, ip, kind, actor_user_id, target_user_id, detail)
+      `INSERT INTO auth_events (user_id, ip, kind, actor_user_id, target_user_id, reason)
        VALUES ($1, $2, $3, $4, $1, $5)`,
-      [targetId, ip, kind, actorId, detail],
+      [targetId, ip, kind, actorId, reason],
     );
   }
 }
