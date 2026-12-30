@@ -10,7 +10,6 @@ interface Props {
   me: api.AuthUser | null;
   config: api.AppConfig | null;
   nickname: string;
-  roomInput: string;
   testRoom: boolean;
   error: string | null;
   busy: boolean;
@@ -23,7 +22,6 @@ interface Props {
   shareImport: boolean;
   brokenIcons: number;
   onNickname: (value: string) => void;
-  onRoomInput: (value: string) => void;
   onTestRoom: (value: boolean) => void;
   onNavigate: (path: string) => void;
   onSelectScript: (id: string) => void;
@@ -35,10 +33,9 @@ interface Props {
   onIconBroken: () => void;
   onCreate: () => void;
   onWizardCreate: (whisperVisibility: 'public' | 'hidden') => void;
-  onJoin: () => void;
 }
 
-/** 入口页：访客优先，登录是可选增强；建房/加入主路径不挡。 */
+/** 建房页：访客优先进大厅，建房需要账号；加入房间统一走大厅/深链。 */
 export function EntryCard(props: Props) {
   const { me, config, busy, error } = props;
   const [wizard, setWizard] = useState(false);
@@ -60,9 +57,9 @@ export function EntryCard(props: Props) {
             type="button"
             className="btn"
             data-testid="open-hall"
-            onClick={() => props.onNavigate('/hall')}
+            onClick={() => props.onNavigate('/')}
           >
-            浏览游戏大厅
+            返回大厅
           </button>
         </div>
       </header>
@@ -150,27 +147,6 @@ export function EntryCard(props: Props) {
             />
           ) : null}
 
-          <div className="divider" />
-
-          <label className="field">
-            <span>房间码</span>
-            <input
-              data-testid="room-code-input"
-              value={props.roomInput}
-              maxLength={6}
-              onChange={(event) => props.onRoomInput(event.target.value.toUpperCase())}
-              placeholder="6 位房间码"
-            />
-          </label>
-          <button
-            type="button"
-            className="btn"
-            data-testid="join-room"
-            disabled={busy}
-            onClick={props.onJoin}
-          >
-            {COPY.joinRoom}
-          </button>
           {error ? (
             <p className="inline-error" data-testid="entry-error">
               {error}
@@ -179,16 +155,12 @@ export function EntryCard(props: Props) {
         </section>
 
         <div className="entry-side">
-          <AccountPanel
-            me={me}
-            next={props.roomInput ? `/?room=${props.roomInput}` : '/'}
-            onNavigate={props.onNavigate}
-          />
+          <AccountPanel me={me} next="/create" onNavigate={props.onNavigate} />
           <section className="panel entry-help">
             <h3>怎么开始</h3>
             <ol>
-              <li>说书人登录后创建房间，选内置或导入剧本。</li>
-              <li>玩家用房间码加入，点空位就座。</li>
+              <li>说书人登录后在这里创建房间，选内置或导入剧本。</li>
+              <li>玩家从大厅卡片进入房间，点空位就座；房间码深链同样有效。</li>
               <li>发牌后进入夜晚，一切操作在右栏。</li>
             </ol>
             <p className="panel-hint">访客可直接加入并打完一整局；建房需要账号。</p>

@@ -284,6 +284,18 @@ export class GameRepository implements GamePersistence {
   }
 
   async findRoomById(gameId: string): Promise<RoomRecord | null> {
+    return this.findRoomBy('g.id', gameId);
+  }
+
+  /** 房间码深链（`/g/:code`、`?room=CODE`）：房间码全局唯一，已结束的房间也返回。 */
+  async findRoomByCode(roomCode: string): Promise<RoomRecord | null> {
+    return this.findRoomBy('g.room_code', roomCode.toUpperCase());
+  }
+
+  private async findRoomBy(
+    column: 'g.id' | 'g.room_code',
+    value: string,
+  ): Promise<RoomRecord | null> {
     const result = await this.pool.query<RoomRow>(
       `SELECT ${ROOM_COLUMNS}
          FROM games g
@@ -293,8 +305,8 @@ export class GameRepository implements GamePersistence {
               SELECT game_id, count(*) FILTER (WHERE user_id IS NOT NULL)::int AS seated
                 FROM seats GROUP BY game_id
             ) seats ON seats.game_id = g.id
-        WHERE g.id = $1`,
-      [gameId],
+        WHERE ${column} = $1`,
+      [value],
     );
     const row = result.rows[0];
     return row ? toRoomRecord(row) : null;

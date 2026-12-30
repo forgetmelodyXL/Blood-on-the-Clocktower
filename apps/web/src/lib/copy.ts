@@ -66,12 +66,10 @@ export function channelToneOf(id: string): ChannelTone {
 
 export const COPY = {
   nicknameRequired: '请先输入昵称',
-  roomCodeRequired: '请输入房间码',
   authRequired: '建房需要先登录或注册账号（游客可加入别人的房间）。',
   guestHint: '当前是游客：可入座打完一整局，但不能建房或当说书人。',
   anonymousHint: '未登录：可加入别人的房间；建房需要账号。',
   createRoom: '创建房间（说书人）',
-  joinRoom: '加入房间',
   startDeal: '发牌并进入夜晚',
   dealConfirm: '确认发牌？发牌后剧本与设置将锁定，玩家按座位就座。',
   chatEmpty: '这个频道还没有消息',

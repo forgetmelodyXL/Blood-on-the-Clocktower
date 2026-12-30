@@ -1135,6 +1135,23 @@ export async function buildServer(options: {
     return { ok: true, rooms: page.map(roomSummary), nextCursor, serverNow: Date.now() };
   });
 
+  /**
+   * 房间码深链（`/g/:code`、`?room=CODE`）：与详情返回同一份公开字段。
+   * 静态段优先于 `:id`，房间码仅在读接口上作为别名。
+   */
+  app.get('/api/rooms/by-code/:code', async (request, reply) => {
+    const { code } = request.params as { code: string };
+    if (!/^[A-Za-z0-9]{4,12}$/.test(code)) {
+      return fail(reply, { code: 'ROOM_NOT_FOUND', message: '房间不存在或已关闭' });
+    }
+    const room = await store.roomDetailByCode(code);
+    if (!room) return fail(reply, { code: 'ROOM_NOT_FOUND', message: '房间不存在或已关闭' });
+    return {
+      ok: true,
+      room: { ...roomSummary(room), settings: publicSettings(room) },
+    };
+  });
+
   /** 房间详情（§2.17.1 / 设计 §15.9）：只给公开设置，不给玩家名单与口令哈希。 */
   app.get('/api/rooms/:id', async (request, reply) => {
     const { id } = request.params as { id: string };

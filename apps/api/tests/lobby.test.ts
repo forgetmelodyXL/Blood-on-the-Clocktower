@@ -141,6 +141,38 @@ describe('大厅目录（§2.17.1）', () => {
     const secondBody = second.json<{ rooms: Array<{ id: string }> }>();
     expect(secondBody.rooms.some((room) => room.id === firstBody.rooms[0]!.id)).toBe(false);
   });
+  it('房间码深链：与详情同源，未知码 404，已结束也能解析', async () => {
+    const room = await createRoom(server.app, st);
+    const byCode = await server.app.inject({
+      method: 'GET',
+      url: `/api/rooms/by-code/${room.roomCode}`,
+    });
+    expect(byCode.statusCode).toBe(200);
+    const body = byCode.json<{ room: { id: string; roomCode: string; settings: unknown } }>();
+    expect(body.room.id).toBe(room.gameId);
+    expect(body.room.roomCode).toBe(room.roomCode);
+    expect(byCode.body).not.toContain('passwordHash');
+    expect(byCode.body).not.toContain('password_hash');
+
+    // 大小写不敏感：地址栏小写房间码同样能解析。
+    const lower = await server.app.inject({
+      method: 'GET',
+      url: `/api/rooms/by-code/${room.roomCode.toLowerCase()}`,
+    });
+    expect(lower.statusCode).toBe(200);
+
+    const missing = await server.app.inject({ method: 'GET', url: '/api/rooms/by-code/ZZZZZZ' });
+    expect(missing.statusCode).toBe(404);
+    expect(errorCode(missing)).toBe('ROOM_NOT_FOUND');
+
+    expect((await command(server.app, st.cookie, room.gameId, 'game.end')).statusCode).toBe(200);
+    const ended = await server.app.inject({
+      method: 'GET',
+      url: `/api/rooms/by-code/${room.roomCode}`,
+    });
+    expect(ended.statusCode).toBe(200);
+    expect(ended.json<{ room: { status: string } }>().room.status).toBe('ended');
+  });
 });
 
 describe('房间准入与口令（§2.17.3-2.17.5）', () => {

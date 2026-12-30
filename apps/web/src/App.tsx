@@ -6,7 +6,7 @@ import * as api from './api';
 import { Toast } from './components/ui/Toast';
 import type { ConnectionStatus } from './components/shell/TopBar';
 import { textOf } from './lib/errorCodes';
-import { Index } from './pages/Index';
+import { Create } from './pages/Create';
 import { Hall } from './pages/Hall';
 import { Log } from './pages/Log';
 import { Room } from './pages/Room';
@@ -19,7 +19,7 @@ const Register = lazy(() =>
 );
 const Me = lazy(() => import('./pages/Me').then((module) => ({ default: module.Me })));
 
-type Page = 'hall' | 'login' | 'register' | 'me' | null;
+type Page = 'hall' | 'create' | 'login' | 'register' | 'me' | null;
 
 /** `/g/:roomCode/log`：日志页的唯一深链入口（房内顶栏 pushState 进入）。 */
 function logRoomOf(pathname: string): string | null {
@@ -27,9 +27,22 @@ function logRoomOf(pathname: string): string | null {
   return match ? match[1]!.toUpperCase() : null;
 }
 
+/**
+ * 房间深链：`/g/:code` 与 `?room=CODE` 都只定位房间详情/加入，
+ * 不再有"输入邀请码直接入房"的入口（房间码不是邀请码）。
+ */
+function deepLinkOf(pathname: string, search: string): string | null {
+  const match = /^\/g\/([A-Za-z0-9]+)\/?$/.exec(pathname);
+  if (match) return match[1]!.toUpperCase();
+  const code = new URLSearchParams(search).get('room')?.trim();
+  return code ? code.toUpperCase() : null;
+}
+
 function pageOf(pathname: string): Page {
   const path = pathname.replace(/\/+$/, '') || '/';
-  if (path === '/hall') return 'hall';
+  // 首页即大厅；`/hall` 保留为等价路径。
+  if (path === '/' || path === '/hall') return 'hall';
+  if (path === '/create') return 'create';
   if (path === '/login') return 'login';
   if (path === '/register') return 'register';
   if (path === '/me') return 'me';
@@ -48,6 +61,9 @@ export default function App() {
   const [nextRetryAt, setNextRetryAt] = useState<number | null>(null);
   const [logRoom, setLogRoom] = useState<string | null>(() => logRoomOf(location.pathname));
   const [page, setPage] = useState<Page>(() => pageOf(location.pathname));
+  const [deepLink, setDeepLink] = useState<string | null>(() =>
+    deepLinkOf(location.pathname, location.search),
+  );
   const viewRef = useRef<GameView | null>(null);
   const offsetRef = useRef<number | null>(null);
   const socketRef = useRef<Socket | null>(null);
@@ -245,6 +261,7 @@ export default function App() {
     // 从大厅/入口进入房间时必须退出页面态，否则 Hall 仍会按 page==='hall' 渲染。
     setPage(null);
     setLogRoom(null);
+    setDeepLink(null);
     setLiveMessages([]);
     setGameId(id);
     applyView(next);
@@ -256,21 +273,25 @@ export default function App() {
     setGameId(null);
     setLiveMessages([]);
     history.replaceState(null, '', '/');
-    setPage(null);
+    setPage('hall');
     setLogRoom(null);
+    setDeepLink(null);
   };
 
   /** 账号三页只改 pathname，不整页刷新；房间/日志深链继续由既有状态处理。 */
   const navigate = useCallback((path: string) => {
+    const url = new URL(path, location.origin);
     history.pushState(null, '', path);
-    setPage(pageOf(location.pathname));
-    setLogRoom(logRoomOf(location.pathname));
+    setPage(pageOf(url.pathname));
+    setLogRoom(logRoomOf(url.pathname));
+    setDeepLink(deepLinkOf(url.pathname, url.search));
   }, []);
 
   useEffect(() => {
     const onPop = () => {
       setPage(pageOf(location.pathname));
       setLogRoom(logRoomOf(location.pathname));
+      setDeepLink(deepLinkOf(location.pathname, location.search));
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -288,25 +309,40 @@ export default function App() {
       history.back();
       return;
     }
-    history.replaceState(null, '', view ? `/?room=${view.roomCode}` : '/');
+    const back = logRoom ? `/hall?room=${logRoom}` : '/hall';
+    history.replaceState(null, '', back);
+    setPage('hall');
     setLogRoom(null);
+    setDeepLink(logRoom);
   };
 
   return (
     <div className={`app-root ${page ? 'is-page' : view || logRoom ? 'is-room' : 'is-page'}`}>
       <div className="app-content">
-        {page === 'hall' ? (
-          <Hall onEnter={enter} onNavigate={navigate} />
-        ) : page ? (
-          <Suspense fallback={<p className="panel-hint">正在加载账号页面…</p>}>
-            {page === 'login' ? (
-              <Login onNavigate={navigate} />
-            ) : page === 'register' ? (
-              <Register onNavigate={navigate} />
-            ) : (
-              <Me onNavigate={navigate} />
-            )}
-          </Suspense>
+        {page ? (
+          page === 'hall' ? (
+            <Hall
+              deepLink={deepLink}
+              onClearDeepLink={() => {
+                history.replaceState(null, '', '/hall');
+                setDeepLink(null);
+              }}
+              onEnter={enter}
+              onNavigate={navigate}
+            />
+          ) : (
+            <Suspense fallback={<p className="panel-hint">正在加载账号页面…</p>}>
+              {page === 'create' ? (
+                <Create onEnter={enter} onNavigate={navigate} />
+              ) : page === 'login' ? (
+                <Login onNavigate={navigate} />
+              ) : page === 'register' ? (
+                <Register onNavigate={navigate} />
+              ) : (
+                <Me onNavigate={navigate} />
+              )}
+            </Suspense>
+          )
         ) : logRoom ? (
           <Log roomKey={logRoom} inRoom={Boolean(view)} onBack={closeLog} />
         ) : view ? (
@@ -331,7 +367,15 @@ export default function App() {
             onOpenLog={openLog}
           />
         ) : (
-          <Index onEnter={enter} onNavigate={navigate} />
+          <Hall
+            deepLink={deepLink}
+            onClearDeepLink={() => {
+              history.replaceState(null, '', '/hall');
+              setDeepLink(null);
+            }}
+            onEnter={enter}
+            onNavigate={navigate}
+          />
         )}
       </div>
       <SiteFooter />

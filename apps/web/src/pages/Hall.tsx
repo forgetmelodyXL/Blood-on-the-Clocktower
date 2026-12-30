@@ -6,6 +6,9 @@ import { Drawer } from '../components/ui/Drawer';
 import { textOf } from '../lib/errorCodes';
 
 interface Props {
+  /** `/g/:code` 或 `?room=CODE` 深链：打开对应房间详情，由详情里的按钮决定加入或旁观。 */
+  deepLink: string | null;
+  onClearDeepLink: () => void;
   onEnter: (gameId: string, view: GameView) => void;
   onNavigate: (path: string) => void;
 }
@@ -36,7 +39,7 @@ function availabilityOf(room: api.RoomSummary): { text: string; warn: boolean } 
 }
 
 /** 大厅（§2.17 / 设计 §15.2）：先浏览再进详情，加入动作只在详情底部。 */
-export function Hall({ onEnter, onNavigate }: Props) {
+export function Hall({ deepLink, onClearDeepLink, onEnter, onNavigate }: Props) {
   const [me, setMe] = useState<api.AuthUser | null>(null);
   const [nickname, setNickname] = useState(() => localStorage.getItem('botc.nickname') ?? '');
   const [rooms, setRooms] = useState<api.RoomSummary[] | null>(null);
@@ -71,6 +74,29 @@ export function Hall({ onEnter, onNavigate }: Props) {
     void refresh();
   }, [refresh]);
 
+  // 房间深链：直接按房间码取详情（不依赖列表是否已翻到这一页），加入仍走详情按钮。
+  useEffect(() => {
+    if (!deepLink) return;
+    let alive = true;
+    setError(null);
+    setDetailBusy(true);
+    void api.getRoomByCode(deepLink).then((result) => {
+      if (!alive) return;
+      setDetailBusy(false);
+      if (!result.ok) {
+        setError(textOf(result.error));
+        return;
+      }
+      setPasswordOpen(false);
+      setPassword('');
+      setPasswordError(null);
+      setDetail(result.room);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [deepLink]);
+
   const openDetail = async (room: api.RoomSummary) => {
     setError(null);
     setPasswordOpen(false);
@@ -90,6 +116,8 @@ export function Hall({ onEnter, onNavigate }: Props) {
     setPasswordOpen(false);
     setPassword('');
     setPasswordError(null);
+    // 深链打开时关闭抽屉要回到大厅，避免地址栏还停在房间详情上。
+    if (deepLink) onClearDeepLink();
   };
 
   const join = async (as: 'seat' | 'spectator', secret: string | null) => {
@@ -118,7 +146,7 @@ export function Hall({ onEnter, onNavigate }: Props) {
     if (result.ok && !me) localStorage.setItem('botc.nickname', nickname.trim());
     setPasswordOpen(false);
     setPasswordError(null);
-    history.replaceState(null, '', `?room=${result.roomCode}`);
+    history.replaceState(null, '', `/g/${result.roomCode}`);
     onEnter(result.gameId, result.view);
   };
 
@@ -159,13 +187,10 @@ export function Hall({ onEnter, onNavigate }: Props) {
         <div>
           <h1 className="page-title">游戏大厅</h1>
           <p className="panel-hint">
-            所有开放房间都在这里。点卡片查看设置，再决定加入或旁观；不再需要手动输入邀请码。
+            所有开放房间都在这里。点卡片查看设置，再决定加入或旁观；房间码深链直接打开对应房间。
           </p>
         </div>
         <div className="row-gap">
-          <button type="button" className="btn btn-ghost" onClick={() => onNavigate('/')}>
-            返回入口
-          </button>
           {me?.kind === 'account' ? (
             <button type="button" className="btn btn-ghost" onClick={() => onNavigate('/me')}>
               {me.nickname}
@@ -222,7 +247,7 @@ export function Hall({ onEnter, onNavigate }: Props) {
           type="button"
           className="btn btn-primary btn-sm"
           data-testid="hall-create"
-          onClick={() => onNavigate('/')}
+          onClick={() => onNavigate('/create')}
         >
           创建房间
         </button>
@@ -242,7 +267,11 @@ export function Hall({ onEnter, onNavigate }: Props) {
         <div className="empty-state" data-testid="hall-empty">
           <p className="empty-title">还没有开放的房间</p>
           <p className="empty-hint">房间会出现在这里。也可以现在建一间，把房间码发给朋友。</p>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate('/')}>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => onNavigate('/create')}
+          >
             创建房间
           </button>
         </div>

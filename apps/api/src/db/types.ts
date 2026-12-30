@@ -109,6 +109,7 @@ export interface GamePersistence {
   /** 大厅目录（§2.17.1）：一条聚合查询，禁止逐行补人数/剧本。 */
   listRooms(query: RoomListQuery): Promise<RoomRecord[]>;
   findRoomById(gameId: string): Promise<RoomRecord | null>;
+  findRoomByCode(roomCode: string): Promise<RoomRecord | null>;
   findById(gameId: string): Promise<GameSnapshot | null>;
   findByCode(roomCode: string): Promise<GameSnapshot | null>;
   /** 房间口令只在 `lobby` 由说书人写入/清除（§2.17.4）。 */

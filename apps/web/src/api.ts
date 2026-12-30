@@ -227,13 +227,6 @@ export function createGame(
   });
 }
 
-export function joinGame(code: string, nickname: string) {
-  return request<{ gameId: string; roomCode: string; view: GameView }>(
-    `/api/games/${encodeURIComponent(code)}/join`,
-    { method: 'POST', body: JSON.stringify({ nickname }) },
-  );
-}
-
 /** 大厅卡片（§2.17.1）：只有聚合信息，不含任何身份或名单。 */
 export interface RoomSummary {
   id: string;
@@ -278,6 +271,13 @@ export function listRooms(
 
 export function getRoom(roomId: string) {
   return request<{ room: RoomDetail }>(`/api/rooms/${encodeURIComponent(roomId)}`);
+}
+
+/** 房间码深链（`/g/:code`、`?room=CODE`）：按码取详情，入房仍走 `joinRoom`。 */
+export function getRoomByCode(roomCode: string) {
+  return request<{ room: RoomDetail }>(
+    `/api/rooms/by-code/${encodeURIComponent(roomCode.toUpperCase())}`,
+  );
 }
 
 /** 加入房间：`as=seat` 由服务端选最低空位；`as=spectator` 只旁观。 */

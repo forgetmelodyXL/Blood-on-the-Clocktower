@@ -350,6 +350,10 @@ export class GameStore {
     return this.options.games.findRoomById(gameId);
   }
 
+  async roomDetailByCode(roomCode: string): Promise<RoomRecord | null> {
+    return this.options.games.findRoomByCode(roomCode);
+  }
+
   get(gameId: string): GameTruth | null {
     return this.games.get(gameId)?.state ?? null;
   }

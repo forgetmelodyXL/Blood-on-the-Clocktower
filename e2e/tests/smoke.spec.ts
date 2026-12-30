@@ -8,25 +8,22 @@ const DARK_TIDE = readFileSync(
   'utf8',
 );
 
-async function openWithNickname(browser: Browser, nickname: string) {
+/** 说书人必须是账号（§2.15.8）：从独立注册页完成注册，再进入建房页。 */
+async function openAsStoryteller(browser: Browser, nickname: string) {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto('/');
-  await page.getByTestId('nickname').fill(nickname);
-  return { page, context };
-}
-
-/** 说书人必须是账号（§2.15.8）：从独立注册页完成注册并回到大厅。 */
-async function openAsStoryteller(browser: Browser, nickname: string) {
-  const session = await openWithNickname(browser, nickname);
+  await expect(page.getByTestId('hall-create')).toBeVisible();
   const stamp = Date.now().toString(36);
-  await registerViaUi(session.page, {
+  await registerViaUi(page, {
     nickname: `${nickname}${stamp}`.slice(0, 16),
     email: `st_${stamp}@example.com`,
   });
+  await page.getByTestId('hall-create').click();
+  await expect(page.getByTestId('create-room')).toBeEnabled();
   // 测试房间允许 2 人开局（正式房间 UI 至少 5 人）。
-  await session.page.getByTestId('test-room').check();
-  return session;
+  await page.getByTestId('test-room').check();
+  return { page, context };
 }
 
 async function advanceUntil(page: Page, target: string): Promise<void> {
@@ -93,13 +90,17 @@ test('导入剧本 → 建房 → 就座 → 发牌 → 一夜 → 一次投票'
   expect(roomCode).toMatch(/^[A-Z0-9]{6}$/);
 
   const createPlayer = async (nickname: string, seat: number) => {
-    const player = await openWithNickname(browser, nickname);
-    await player.page.getByTestId('room-code-input').fill(roomCode);
-    await player.page.getByTestId('join-room').click();
-    await expect(player.page.getByTestId('phase')).toHaveText('大厅');
-    await player.page.getByTestId(`seat-take-${seat}`).click();
-    await expect(player.page.getByTestId(`seat-${seat}`)).toContainText(nickname);
-    return player;
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    // 房间码作为深链打开详情；昵称与加入都在详情里完成。
+    await page.goto(`/?room=${roomCode}`);
+    await expect(page.getByTestId('room-detail')).toBeVisible();
+    await page.getByTestId('hall-nickname').fill(nickname);
+    await page.getByTestId('room-join').click();
+    await expect(page.getByTestId('phase')).toHaveText('大厅');
+    // 加入即由服务端分配最低空位，不再需要额外点空座。
+    await expect(page.getByTestId(`seat-${seat}`)).toContainText(nickname);
+    return { page, context };
   };
 
   const p1 = await createPlayer('玩家甲', 1);

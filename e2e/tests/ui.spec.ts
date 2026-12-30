@@ -7,12 +7,14 @@ async function openStoryteller(browser: Browser, nickname: string) {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto('/');
-  await page.getByTestId('nickname').fill(nickname);
+  await expect(page.getByTestId('hall-create')).toBeVisible();
   const stamp = Date.now().toString(36);
   await registerViaUi(page, {
     nickname: `${nickname}${stamp}`.slice(0, 16),
     email: `ui_${stamp}@example.com`,
   });
+  await page.getByTestId('hall-create').click();
+  await expect(page.getByTestId('create-room')).toBeEnabled();
   return { page, context };
 }
 
@@ -38,12 +40,12 @@ async function deal(st: Page) {
 async function joinRoom(browser: Browser, roomCode: string, nickname: string, seat: number) {
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto('/');
-  await page.getByTestId('nickname').fill(nickname);
-  await page.getByTestId('room-code-input').fill(roomCode);
-  await page.getByTestId('join-room').click();
+  await page.goto(`/g/${roomCode}`);
+  await expect(page.getByTestId('room-detail')).toBeVisible();
+  await page.getByTestId('hall-nickname').fill(nickname);
+  await page.getByTestId('room-join').click();
   await expect(page.getByTestId('phase')).toHaveText('大厅');
-  await page.getByTestId(`seat-take-${seat}`).click();
+  // 加入即由服务端分配最低空位，不再需要额外点空座。
   await expect(page.getByTestId(`seat-${seat}`)).toContainText(nickname);
   return { page, context };
 }
@@ -80,10 +82,10 @@ test('P0 界面：双视角 / 座位角标 / 夜序 / 实时计票 / 频道 / �
   await p2.page.close();
   await expect(p1.page.locator('[data-testid="seat-2"] .flag-offline')).toBeVisible();
   const resumed = await p2.context.newPage();
-  await resumed.goto('/');
-  await resumed.getByTestId('nickname').fill('玩家乙');
-  await resumed.getByTestId('room-code-input').fill(roomCode);
-  await resumed.getByTestId('join-room').click();
+  await resumed.goto(`/?room=${roomCode}`);
+  await expect(resumed.getByTestId('room-detail')).toBeVisible();
+  // 同会话已有游客身份：直接重新加入即回到原座位，不再填昵称。
+  await resumed.getByTestId('room-join').click();
   await expect(resumed.getByTestId('phase')).toHaveText('大厅');
   const p2page = resumed;
   await expect(p1.page.locator('[data-testid="seat-2"] .flag-offline')).toHaveCount(0);
@@ -204,12 +206,12 @@ test('P0 界面：双视角 / 座位角标 / 夜序 / 实时计票 / 频道 / �
   await st.page.getByTestId('log-back').click();
   await expect(st.page.getByTestId('grimoire')).toBeVisible();
 
-  // 深链：/g/:roomCode/log 无房内快照也能打开；返回落到游戏大厅（带房间码）。
+  // 深链：/g/:roomCode/log 无房内快照也能打开；返回落到大厅并打开该房间详情。
   await p2page.goto(`/g/${roomCode}/log`);
   await expect(p2page.getByTestId('log-page')).toBeVisible();
   await expect(p2page.getByTestId('log-entry').first()).toBeVisible();
   await p2page.getByTestId('log-back').click();
-  await expect(p2page.getByTestId('join-room')).toBeVisible();
+  await expect(p2page.getByTestId('drawer')).toContainText(roomCode);
 
   // 430px：顶栏只留房间码/阶段/菜单，阶段操作收进底部条 + 抽屉。
   await p1.page.setViewportSize({ width: 430, height: 900 });
