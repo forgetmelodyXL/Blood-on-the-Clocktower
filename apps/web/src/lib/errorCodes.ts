@@ -45,6 +45,18 @@ export const ERROR_TEXT: Record<ErrorCode, string> = {
   ROOM_IN_PROGRESS: '对局已开始，你可以旁观',
   ROOM_FULL: '房间已满',
   MAX_PLAYERS_BELOW_SEATED: '人数上限不能低于已入座人数',
+  ADMIN_REQUIRED: '需要管理员权限',
+  USER_NOT_FOUND: '用户不存在',
+  SELF_ADMIN_ACTION_FORBIDDEN: '不能操作自己',
+  LAST_ADMIN_REQUIRED: '至少保留一名可用管理员',
+  DISABLE_REQUIRES_GAME_END: '该用户是进行中对局的说书人，请先结束对局',
+  INVALID_REASON: '请填写禁用原因（2–100 字）',
+  SETUP_TOKEN_REQUIRED: '请先填写安装口令',
+  SETUP_TOKEN_INVALID: '口令不正确或已过期',
+  SETUP_ALREADY_DONE: '安装入口已关闭',
+  SETUP_DB_UNREACHABLE: '数据库不可达',
+  SETUP_DB_NO_CREATE_PERMISSION: '该数据库用户没有建库权限',
+  SETUP_DB_MIGRATION_FAILED: '迁移未完成',
 };
 
 export interface UiError {

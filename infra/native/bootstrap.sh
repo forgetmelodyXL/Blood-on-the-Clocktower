@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# 一键引导（v1.23 native）：环境检查 → 选 1Panel 站点根 → 调 install.sh
+# 不建库、不问数据库、不问域名；API 以 setup 模式启动，数据库与首管由网页 /setup 完成。
+#
+# 用法：
+#   sudo bash infra/native/bootstrap.sh                    # 交互（只问站点根）
+#   sudo bash infra/native/bootstrap.sh --web-root DIR --yes
+#   sudo bash bootstrap.sh --from-github main --web-root DIR --yes   # 从公开仓库拉源码
+#
+# 参数：
+#   --from-github REF   下载 https://github.com/<repo>/archive/<REF>.tar.gz 到 /tmp 后安装
+#   --web-root DIR      1Panel 静态站点根目录（缺省自动探测唯一站点或询问）
+#   --version V         版本号（透传 install.sh）
+#   --yes               非交互（不再确认；仍会提示缺站点根时退出）
+#   --rehearsal         预演（沙箱/CI，不装 systemd）
+#   --node-mirror URL / --npm-registry URL   国内镜像
+#
+# 不做：不建库、不装/不建 PostgreSQL 容器、不改 80/443、不配置 1Panel 站点与证书。
+# ---------------------------------------------------------------------------
+set -Eeuo pipefail
+# shellcheck source=./lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+
+REPO_SLUG="${BOTC_REPO_SLUG:-forgetmelodyXL/Blood-on-the-Clocktower}"
+FROM_GITHUB=""
+WEB_ROOT_OPT=""
+VERSION_OPT=""
+ASSUME_YES=0
+PASSTHRU=()
+
+while (($# > 0)); do
+  case "$1" in
+    --from-github) shift; FROM_GITHUB="${1:-}" ;;
+    --web-root) shift; WEB_ROOT_OPT="${1:-}" ;;
+    --version) shift; VERSION_OPT="${1:-}" ;;
+    --yes) ASSUME_YES=1; PASSTHRU+=(--yes) ;;
+    --rehearsal) PASSTHRU+=(--rehearsal) ;;
+    --node-mirror) shift; PASSTHRU+=(--node-mirror "${1:-}") ;;
+    --npm-registry) shift; PASSTHRU+=(--npm-registry "${1:-}") ;;
+    -h | --help) sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "未知参数：$1（-h 查看用法）" ;;
+  esac
+  shift
+done
+
+TTY_DEV=""
+[[ -r /dev/tty ]] && TTY_DEV="/dev/tty"
+say() { if [[ -n "${TTY_DEV}" ]]; then printf '%s' "$*" >"${TTY_DEV}"; else printf '%s' "$*"; fi; }
+ask() { # ask <提示> <默认值> <变量>
+  local label="$1" def="$2" var="$3" ans=""
+  if [[ -n "${def}" ]]; then say "${label} [${def}]："; else say "${label}："; fi
+  if [[ -n "${TTY_DEV}" ]]; then read -r ans <"${TTY_DEV}" || ans=""; else say '(非交互)'; fi
+  [[ -n "${ans}" ]] || ans="${def}"
+  printf -v "${var}" '%s' "${ans}"
+}
+
+REHEARSAL=0
+for a in "${PASSTHRU[@]+"${PASSTHRU[@]}"}"; do [[ "${a}" == "--rehearsal" ]] && REHEARSAL=1; done
+
+if ((REHEARSAL == 0)); then require_root; else warn "预演模式（--rehearsal）"; fi
+
+log "系统：$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-unknown}")"
+command -v node >/dev/null 2>&1 && log "Node $(node -v)" || warn "未安装 Node 22 LTS（install.sh 会安装）"
+command -v pnpm >/dev/null 2>&1 && log "pnpm $(pnpm -v)" || warn "未安装 pnpm（install.sh 会安装）"
+
+# ---- 源码根 ----
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "${SELF_DIR}/../../package.json" ]]; then
+  SRC="$(cd "${SELF_DIR}/../.." && pwd)"
+else
+  SRC=""
+fi
+
+cleanup_src() { [[ -n "${DL_DIR:-}" ]] && rm -rf "${DL_DIR}"; }
+trap cleanup_src EXIT
+
+if [[ -n "${FROM_GITHUB}" ]]; then
+  require_cmd curl
+  DL_DIR="$(mktemp -d)"
+  URL="https://github.com/${REPO_SLUG}/archive/${FROM_GITHUB}.tar.gz"
+  log "下载源码：${URL}"
+  curl -fsSL --max-time 300 "${URL}" -o "${DL_DIR}/src.tar.gz" || die "下载失败：${URL}（仓库需为 public，或改用上传包）"
+  mkdir -p "${DL_DIR}/src"
+  tar xzf "${DL_DIR}/src.tar.gz" -C "${DL_DIR}/src" --strip-components=1
+  SRC="${DL_DIR}/src"
+fi
+
+if [[ -z "${SRC}" ]]; then
+  die "当前脚本不在仓库内（缺 infra/native/install.sh）。
+  上传包：sudo mkdir -p /opt/botc-src && sudo tar xzf botc-native-*.tar.gz -C /opt/botc-src && cd /opt/botc-src
+  或公开仓库：sudo bash infra/native/bootstrap.sh --from-github main"
+fi
+[[ -f "${SRC}/infra/native/install.sh" ]] || die "源码根缺少 infra/native/install.sh：${SRC}"
+log "源码根：${SRC}"
+
+# ---- 站点根：显式参数 > 已配置 > 自动探测唯一站点 > 询问 ----
+resolve_web_root() {
+  local root
+  if [[ -n "${WEB_ROOT_OPT}" ]]; then printf '%s' "${WEB_ROOT_OPT}"; return 0; fi
+  if [[ -f "${ENV_FILE}" ]]; then
+    root="$(env_get WEB_ROOT "")"
+    [[ -n "${root}" ]] && { printf '%s' "${root}"; return 0; }
+  fi
+  local sites=()
+  shopt -s nullglob
+  for d in /opt/1panel/www/sites/*/index /www/wwwroot/*/index; do sites+=("${d}"); done
+  shopt -u nullglob
+  if ((${#sites[@]} == 1)); then printf '%s' "${sites[0]}"; return 0; fi
+  ask "1Panel 静态站点根目录" "/opt/1panel/www/sites/<域名>/index" root
+  printf '%s' "${root}"
+}
+
+WEB_ROOT_RESOLVED="$(resolve_web_root)"
+[[ -n "${WEB_ROOT_RESOLVED}" ]] || die "--web-root 不能为空"
+if [[ "${WEB_ROOT_RESOLVED}" == *"<域名>"* ]]; then
+  die "站点根还是占位路径：${WEB_ROOT_RESOLVED}
+  请先在 1Panel 建静态站点，或显式传 --web-root /opt/1panel/www/sites/<你的域名>/index"
+fi
+if [[ ! -d "${WEB_ROOT_RESOLVED}" ]]; then
+  if ((ASSUME_YES == 0)); then
+    say "站点根不存在，是否创建？[Y/n]："
+    ans=""
+    [[ -n "${TTY_DEV}" ]] && read -r ans <"${TTY_DEV}" || ans=""
+    [[ -z "${ans}" || "${ans}" == "y" || "${ans}" == "Y" ]] || die "已取消"
+  fi
+  mkdir -p "${WEB_ROOT_RESOLVED}"
+  warn "已创建 ${WEB_ROOT_RESOLVED}；若 1Panel 还没建站点，请在面板把站点目录指向它"
+fi
+
+INSTALL_ARGS=(--source "${SRC}" --web-root "${WEB_ROOT_RESOLVED}")
+[[ -n "${VERSION_OPT}" ]] && INSTALL_ARGS+=(--version "${VERSION_OPT}")
+INSTALL_ARGS+=("${PASSTHRU[@]+"${PASSTHRU[@]}"}")
+((ASSUME_YES == 1)) || INSTALL_ARGS+=(--yes)
+
+log "调用 install.sh（不建库、不问域名；无 instance.json 时生成 setup token）"
+bash "${SRC}/infra/native/install.sh" "${INSTALL_ARGS[@]}" ||
+  die "install.sh 失败：按上方报错修好后可重跑（已生成的 .env 与 setup token 可复用）"
+
+cat <<EOF
+
+引导完成。剩余人工步骤（脚本不假装自动）：
+  1) 1Panel → 网站：确认静态站点根目录 = ${WEB_ROOT_RESOLVED}
+  2) 配置文件贴入 ${NATIVE_DIR}/1panel-site.conf（/api、/socket.io 反代 127.0.0.1:8080 + WebSocket）
+  3) 申请 HTTPS 并强制跳转
+  4) 打开 https://<域名>/setup，用上面打印的一次性 token 初始化数据库与首个管理员
+  5) 完成后确认：curl -fsS http://127.0.0.1:8080/healthz
+EOF

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { PgPool } from './pool';
 
 export type UserKind = 'guest' | 'account' | 'bot';
+export type UserRole = 'user' | 'admin';
 
 export interface StoredUser {
   userId: string;
@@ -11,6 +12,10 @@ export interface StoredUser {
   email: string | null;
   /** 本期不验证邮箱（D35），注册恒为 false；字段保留供未来投递任务使用。 */
   emailVerified: boolean;
+  /** 管理权限（§2.20.1）：首个 admin 由 setup 创建，本期没有授予接口。 */
+  role: UserRole;
+  /** 非空即全站不可用（§2.20.4）；会话层每个请求检查一次。 */
+  disabledAt: number | null;
 }
 
 /** 登录校验需要的凭据列；`passwordHash` 为 null 表示该身份没有密码（游客/机器人）。 */
@@ -31,12 +36,14 @@ interface UserRow {
   id: string;
   nickname: string;
   kind: UserKind;
+  role: UserRole;
   email: string | null;
   email_verified_at: Date | null;
   username: string | null;
   password_hash: string | null;
   recovery_code_hash: string | null;
   locked_until: Date | null;
+  disabled_at: Date | null;
   created_at: Date;
   game_count?: number;
 }
@@ -48,6 +55,8 @@ function toUser(row: UserRow): StoredUser {
     kind: row.kind,
     email: row.email,
     emailVerified: row.email_verified_at !== null,
+    role: row.role,
+    disabledAt: row.disabled_at ? row.disabled_at.getTime() : null,
   };
 }
 
@@ -160,7 +169,15 @@ export class UserRepository {
       nickname,
       'guest',
     ]);
-    return { userId, nickname, kind: 'guest', email: null, emailVerified: false };
+    return {
+      userId,
+      nickname,
+      kind: 'guest',
+      email: null,
+      emailVerified: false,
+      role: 'user',
+      disabledAt: null,
+    };
   }
 
   /** 机器人没有凭据、不可登录，只用于座位归属与统计排除（§2.16.4）。 */
@@ -171,20 +188,31 @@ export class UserRepository {
       nickname,
       'bot',
     ]);
-    return { userId, nickname, kind: 'bot', email: null, emailVerified: false };
+    return {
+      userId,
+      nickname,
+      kind: 'bot',
+      email: null,
+      emailVerified: false,
+      role: 'user',
+      disabledAt: null,
+    };
   }
 
   async createAccount(input: {
     nickname: string;
     email: string;
-    passwordHash: string;
-    recoveryCodeHash: string;
+    passwordHash: string | null;
+    recoveryCodeHash: string | null;
+    /** 只有 setup 创建首个管理员时用 `admin`；注册一律 `user`。 */
+    role?: UserRole;
   }): Promise<StoredUser> {
     const userId = randomUUID();
+    const role = input.role ?? 'user';
     await this.pool.query(
-      `INSERT INTO users (id, nickname, kind, email, password_hash, recovery_code_hash, last_login_at)
-       VALUES ($1, $2, 'account', $3, $4, $5, now())`,
-      [userId, input.nickname, input.email, input.passwordHash, input.recoveryCodeHash],
+      `INSERT INTO users (id, nickname, kind, email, password_hash, recovery_code_hash, role, last_login_at)
+       VALUES ($1, $2, 'account', $3, $4, $5, $6, now())`,
+      [userId, input.nickname, input.email, input.passwordHash, input.recoveryCodeHash, role],
     );
     return {
       userId,
@@ -192,6 +220,8 @@ export class UserRepository {
       kind: 'account',
       email: input.email,
       emailVerified: false,
+      role,
+      disabledAt: null,
     };
   }
 
@@ -255,6 +285,17 @@ export class UserRepository {
       userId,
       lockedUntil === null ? null : new Date(lockedUntil),
     ]);
+  }
+
+  /** setup 的幂等判断（§2.19.3）：库里已有可用 admin 时不重复创建。 */
+  async firstActiveAdminId(): Promise<string | null> {
+    const result = await this.pool.query<{ id: string }>(
+      `SELECT id FROM users
+        WHERE role = 'admin' AND disabled_at IS NULL
+        ORDER BY created_at
+        LIMIT 1`,
+    );
+    return result.rows[0]?.id ?? null;
   }
 
   /** 注销：清空凭据并匿名化，保留 user_id 以维持历史对局完整（§2.15.9）。 */

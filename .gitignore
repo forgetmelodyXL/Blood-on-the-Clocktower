@@ -16,6 +16,7 @@ test-results/
 .env.*
 !.env.example
 !.env.development.example
+!.env.production.example
 
 # 运行期产物
 *.log
@@ -23,6 +24,8 @@ infra/.deploy.lock
 infra/.backup.lock
 infra/releases.log
 infra/backups/
+# 发布/交付包
+/botc-native-*.tar.gz
 
 # 编辑器/系统
 .DS_Store
