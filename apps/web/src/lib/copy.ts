@@ -102,3 +102,21 @@ export const COPY = {
   importHint: '拖拽或选择官方格式 JSON（≤1 MB，5–200 个角色）',
   seatRingHint: '环上相邻座位按就座顺序判定，与线下座位一致。',
 } as const;
+
+/** 对局日志（§2.18 / 设计 §16.6）：文案集中在这里，组件不内联长句。 */
+export const LOG_COPY = {
+  scopePlayer: '仅显示：公聊、公共系统信息、与你有关的行动，以及你参与的私聊。',
+  scopeSt: '可见全量：真实角色、夜间行动、全部私聊与标记变更。',
+  retention: '事件只有文本摘要；聊天保留 30 天、事件保留 90 天，超期条目会缺失。',
+  offline: '连接中断，日志可能不是最新；恢复后可查看新记录或加载更早。',
+  loadEarlier: '加载更早',
+  loadError: '加载更早失败，请检查连接后重试。',
+  loadedAll: (total: number) => `已到对局开始 · 共 ${total} 条`,
+  noEarlierFiltered: '当前筛选下没有更早的记录',
+  emptyTitle: '本局还没有可显示的记录',
+  emptyHintEmpty: '对局开始后，公聊、公共系统事件，以及与你有关的行动与私聊会出现在这里。',
+  filterEmpty: '当前筛选下没有记录',
+  emptyHint: '日志只包含文本摘要；试试切换记录类型、天数或频道。',
+  forbiddenTitle: '无法查看该对局日志',
+  forbiddenHint: '只有该局的玩家、旁观者与说书人可以查看。日志是只读视图，不提供任何对局操作。',
+} as const;

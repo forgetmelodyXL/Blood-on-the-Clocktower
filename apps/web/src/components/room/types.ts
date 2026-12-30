@@ -9,6 +9,8 @@ export interface Chrome {
   onRetry: () => void;
   onLeave: () => void;
   onOpenSettings: () => void;
+  /** 顶栏"日志"入口：跨阶段常驻，进入只读回看页（§2.18）。 */
+  onOpenLog: () => void;
 }
 
 export interface RoomBase {

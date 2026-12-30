@@ -7,8 +7,15 @@ import { Toast } from './components/ui/Toast';
 import type { ConnectionStatus } from './components/shell/TopBar';
 import { textOf } from './lib/errorCodes';
 import { Index } from './pages/Index';
+import { Log } from './pages/Log';
 import { Room } from './pages/Room';
 import { SiteFooter } from './components/shell/SiteFooter';
+
+/** `/g/:roomCode/log`：日志页的唯一深链入口（房内顶栏 pushState 进入）。 */
+function logRoomOf(pathname: string): string | null {
+  const match = /^\/g\/([A-Za-z0-9]+)\/log\/?$/.exec(pathname);
+  return match ? match[1]!.toUpperCase() : null;
+}
 
 export default function App() {
   const [view, setView] = useState<GameView | null>(null);
@@ -20,6 +27,7 @@ export default function App() {
   const [connection, setConnection] = useState<ConnectionStatus>('online');
   const [retryCount, setRetryCount] = useState(0);
   const [nextRetryAt, setNextRetryAt] = useState<number | null>(null);
+  const [logRoom, setLogRoom] = useState<string | null>(() => logRoomOf(location.pathname));
   const viewRef = useRef<GameView | null>(null);
   const offsetRef = useRef<number | null>(null);
   const socketRef = useRef<Socket | null>(null);
@@ -211,10 +219,34 @@ export default function App() {
     history.replaceState(null, '', '/');
   };
 
+  useEffect(() => {
+    const onPop = () => setLogRoom(logRoomOf(location.pathname));
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const openLog = () => {
+    if (!view) return;
+    history.pushState({ log: true }, '', `/g/${view.roomCode}/log`);
+    setLogRoom(view.roomCode);
+  };
+
+  /** 关闭日志：回到房内并保留原视角与阶段（不重开对局、不重置滚动）。 */
+  const closeLog = () => {
+    if ((history.state as { log?: boolean } | null)?.log) {
+      history.back();
+      return;
+    }
+    history.replaceState(null, '', view ? `/?room=${view.roomCode}` : '/');
+    setLogRoom(null);
+  };
+
   return (
-    <div className={`app-root ${view ? 'is-room' : 'is-page'}`}>
+    <div className={`app-root ${view || logRoom ? 'is-room' : 'is-page'}`}>
       <div className="app-content">
-        {view ? (
+        {logRoom ? (
+          <Log roomKey={logRoom} inRoom={Boolean(view)} onBack={closeLog} />
+        ) : view ? (
           <Room
             view={view}
             busy={busy}
@@ -232,6 +264,7 @@ export default function App() {
             onSend={sendChat}
             onExport={(reveal) => void exportReview(reveal)}
             onSwitchScript={switchScript}
+            onOpenLog={openLog}
           />
         ) : (
           <Index onEnter={enter} />

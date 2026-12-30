@@ -1,4 +1,4 @@
-import type { ChatMessage, CommandType, GameView } from '@botc/contracts';
+import type { ChatMessage, CommandType, GameView, LogKind, LogPage } from '@botc/contracts';
 
 export interface ApiError {
   code: string;
@@ -216,4 +216,30 @@ export function sendCommand(gameId: string, type: CommandType, payload: unknown 
     method: 'POST',
     body: JSON.stringify({ id: crypto.randomUUID(), type, payload }),
   });
+}
+
+/**
+ * 对局日志（§2.18）。`key` 可以是 gameId 或房间码（深链 `/g/:code/log` 只有后者）；
+ * 带 `since` 时服务端只返回 `newCount`，用于"有 N 条新记录"提示。
+ */
+export function getLog(
+  key: string,
+  query: {
+    kind?: LogKind;
+    day?: number;
+    channel?: string;
+    cursor?: string;
+    since?: string;
+    limit?: number;
+  } = {},
+) {
+  const params = new URLSearchParams();
+  if (query.kind && query.kind !== 'all') params.set('kind', query.kind);
+  if (query.day !== undefined) params.set('day', String(query.day));
+  if (query.channel) params.set('channel', query.channel);
+  if (query.cursor) params.set('cursor', query.cursor);
+  if (query.since) params.set('since', query.since);
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  const search = params.toString();
+  return request<LogPage>(`/api/games/${encodeURIComponent(key)}/log${search ? `?${search}` : ''}`);
 }

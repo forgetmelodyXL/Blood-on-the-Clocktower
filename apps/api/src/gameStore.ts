@@ -9,15 +9,21 @@ import {
   type ChatMessage,
   type GameTruth,
   type GameView,
+  type LogPage,
+  type LogQuery,
   type Viewer,
 } from '@botc/contracts';
 import {
   apply,
+  assertLogSafe,
   buildReview,
+  countLogSince,
   planChannels,
   createGame,
   project,
+  projectLog,
   replayEvents,
+  selectLogPage,
   type ProjectContext,
 } from '@botc/engine';
 import { tbScript, toScriptRules } from '@botc/content';
@@ -418,6 +424,49 @@ export class GameStore {
         ...(row.system ? { system: true } : {}),
       })),
     };
+  }
+
+  /**
+   * 对局日志（§2.18 / D37）。复用 `events` + `chats`，不建日志表；可见性与正文都由
+   * `projectLog` 一处决定，`payload` 不出引擎。`key` 允许房间码，便于 `/g/:code/log` 深链。
+   */
+  async log(
+    key: string,
+    user: SessionUser,
+    query: LogQuery,
+  ): Promise<{ ok: true; page: LogPage } | { ok: false; error: EngineError }> {
+    const live = (await this.ensure(key)) ?? (await this.ensureByCode(key));
+    if (!live) return { ok: false, error: { code: 'GAME_NOT_FOUND', message: '对局不存在' } };
+    const viewer = this.viewerFor(live.state, user.userId);
+    const [events, chats] = await Promise.all([
+      this.options.games.loadEvents(live.state.id),
+      this.options.games.loadGameChats(live.state.id),
+    ]);
+    const entries = projectLog(live.state, viewer, { events, chats }, live.script);
+    assertLogSafe(entries, viewer);
+    const serverNow = this.now();
+    const context = {
+      roomCode: live.state.roomCode,
+      scriptName: live.script.name,
+      viewer:
+        viewer.kind === 'player'
+          ? { kind: 'player' as const, seat: viewer.seat }
+          : { kind: viewer.kind, seat: null },
+      seats: live.state.seats.map((seat) => ({ index: seat.index, nickname: seat.nickname })),
+    };
+    if (query.since) {
+      return {
+        ok: true,
+        page: {
+          ...context,
+          entries: [],
+          nextCursor: null,
+          serverNow,
+          newCount: countLogSince(entries, query, query.since),
+        },
+      };
+    }
+    return { ok: true, page: { ...context, ...selectLogPage(entries, query), serverNow } };
   }
 
   async script(scriptId: string, userId: string | null): Promise<StoredScript | null> {

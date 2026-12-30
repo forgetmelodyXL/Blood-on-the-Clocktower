@@ -198,6 +198,23 @@ export class GameRepository implements GamePersistence {
     }));
   }
 
+  async loadGameChats(gameId: string): Promise<ChatRecord[]> {
+    const result = await this.pool.query<ChatRow>(
+      `SELECT id, channel, sender_seat, text, at, system FROM chats
+       WHERE game_id = $1
+       ORDER BY at, id`,
+      [gameId],
+    );
+    return result.rows.map((row) => ({
+      id: row.id,
+      channel: row.channel,
+      senderSeat: row.sender_seat === null ? null : Number(row.sender_seat),
+      text: row.text,
+      at: Number(row.at),
+      system: row.system === true,
+    }));
+  }
+
   async updateScriptVersion(
     gameId: string,
     scriptId: string,

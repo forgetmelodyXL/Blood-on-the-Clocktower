@@ -66,6 +66,8 @@ export interface GamePersistence {
   loadEvents(gameId: string): Promise<GameEvent[]>;
   /** 某频道的历史，按时间倒序取 `limit + 1` 条用于判断 `hasMore`。 */
   loadChats(gameId: string, page: ChatPage): Promise<ChatRecord[]>;
+  /** 日志页要按频道权限过滤全部历史，因此一次取回整局（受保留期限制）。 */
+  loadGameChats(gameId: string): Promise<ChatRecord[]>;
   appendCommand(input: {
     gameId: string;
     commandId: string;
