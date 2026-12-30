@@ -51,8 +51,10 @@ if [[ ! -r "${SELF_DIR}/lib.sh" ]]; then
       *) remaining+=("$1"); shift ;;
     esac
   done
-  [[ -n "${REF}" ]] ||
-    fail "单文件运行需要 --from-github <tag|commit>（例如：sudo bash $0 --from-github main）"
+  if [[ -z "${REF}" ]]; then
+    REF="main"
+    printf '未指定 --from-github，单文件模式默认使用 main\n' >&2
+  fi
   REPO_SLUG="${BOTC_REPO_SLUG:-forgetmelodyXL/Blood-on-the-Clocktower}"
   command -v curl >/dev/null 2>&1 || fail "缺少 curl，无法下载源码包"
   command -v tar >/dev/null 2>&1 || fail "缺少 tar，无法解包"
