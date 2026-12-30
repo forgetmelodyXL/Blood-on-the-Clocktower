@@ -18,6 +18,8 @@ set -Eeuo pipefail
 # shellcheck source=./lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
+ORIG_ARGS=("$@")
+
 TARGET=""
 LIST=0
 ASSUME_YES=0
@@ -35,6 +37,13 @@ while (($# > 0)); do
 done
 
 require_env_file
+
+# v1.23：release 布局（current 软链）下的回滚统一走 upgrade.sh；旧 .releases 快照仅兼容旧装法
+if [[ -L "${CURRENT_LINK}" ]]; then
+  warn "检测到 v1.23 release 布局：转调 upgrade.sh --rollback（库不回滚）"
+  exec bash "${NATIVE_DIR}/upgrade.sh" --rollback "${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}"
+fi
+
 CUR="$(current_version)"
 PREV="$(previous_version)"
 

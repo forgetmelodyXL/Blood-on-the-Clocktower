@@ -11,7 +11,7 @@ StartLimitIntervalSec=0
 Type=simple
 User=botc
 Group=botc
-WorkingDirectory=/opt/botc/apps/api
+WorkingDirectory=/opt/botc/current/apps/api
 EnvironmentFile=/opt/botc/.env
 # .env 中的同名键会覆盖这里的默认值
 Environment=NODE_ENV=production
@@ -19,7 +19,7 @@ Environment=HOST=127.0.0.1
 Environment=PORT=8080
 # 约 1.1GB 可用内存：堆上限 448MB，配合 MemoryMax=768M 给 GC 留余量
 Environment=NODE_OPTIONS=--max-old-space-size=448
-ExecStart=/usr/local/bin/node /opt/botc/apps/api/dist/index.js
+ExecStart=/usr/local/bin/node /opt/botc/current/apps/api/dist/index.js
 
 Restart=always
 RestartSec=3

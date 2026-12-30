@@ -43,6 +43,14 @@ Internet ──80/443(TLS)──► 1Panel OpenResty（站点静态根 + /api + 
 
 ## 1. 服务器前置
 
+> ⚠️ **v1.23 布局变更（脚本已改，本文其余章节待重写）**：
+>
+> - 安装**不再询问域名、不再建库/不问数据库**；`install.sh` 只做代码/依赖/构建/systemd/静态，无 `data/instance.json` 时生成一次性 setup token（`/opt/botc/data/setup-token`，0600，属主 `botc`）并以 **setup 模式**启动 API；数据库与首个管理员由首次网页 `/setup` 完成。
+> - 目录改为 `releases/<version>` + `current`/`previous` 软链；`pnpm` store 在 `/opt/botc/.pnpm-store`（与 releases 同分区，硬链接复用）。
+> - `upgrade.sh` 新参数：`--check` / `--web-only` / `--version` / `--rollback [--to]` / `--dry-run`；首检 `instance.json`（缺失退出 2），破坏性迁移按"expand/contract 两版"拒绝单版执行。
+> - `rollback.sh` 在新布局下转调 `upgrade.sh --rollback`。
+> - 下文 §3 的 `--domain`/`--db-url` 用法已废弃，等全栈 setup 模式联调后统一重写。
+
 ### 1.1 检查
 
 ```bash

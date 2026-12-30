@@ -16,13 +16,22 @@ APP_USER="${BOTC_USER:-botc}"
 SERVICE="${BOTC_SERVICE:-botc-api}"
 SYSTEMD_DIR="${BOTC_SYSTEMD_DIR:-/etc/systemd/system}"
 ENV_FILE="${BOTC_ENV_FILE:-${APP_DIR}/.env}"
-RELEASES_DIR="${APP_DIR}/.releases"
-API_DIR="${APP_DIR}/apps/api"
-WEB_DIR="${APP_DIR}/apps/web"
+# v1.23：按 release 目录发布，current/previous 为软链；data 放实例状态与一次性 setup token
+RELEASES_DIR="${APP_DIR}/releases"
+CURRENT_LINK="${APP_DIR}/current"
+PREVIOUS_LINK="${APP_DIR}/previous"
+DATA_DIR="${APP_DIR}/data"
+INSTANCE_FILE="${DATA_DIR}/instance.json"
+SETUP_TOKEN_FILE="${DATA_DIR}/setup-token"
+# 兼容：未切到 release 布局时（旧装法）回落到 APP_DIR 自身
+if [[ -d "${CURRENT_LINK}" ]]; then ACTIVE_DIR="${CURRENT_LINK}"; else ACTIVE_DIR="${APP_DIR}"; fi
+API_DIR="${ACTIVE_DIR}/apps/api"
+WEB_DIR="${ACTIVE_DIR}/apps/web"
 API_DIST="${API_DIR}/dist"
 WEB_DIST="${WEB_DIR}/dist"
 LOCK_FILE="${APP_DIR}/.deploy.lock"
-PNPM_STORE_DIR="${BOTC_PNPM_STORE:-/var/lib/botc/pnpm-store}"
+# store 必须与 releases 同分区，否则硬链接退化为复制
+PNPM_STORE_DIR="${BOTC_PNPM_STORE:-${APP_DIR}/.pnpm-store}"
 # shellcheck disable=SC2034  # 被 backup.sh / healthcheck.sh 引用（跨文件）
 DEFAULT_BACKUP_DIR="/var/backups/botc"
 
@@ -33,12 +42,75 @@ die() {
   exit 1
 }
 
+# 带指定退出码失败（upgrade 约定：2=setup 未完成，4=预检失败，5=备份，6=构建，7=迁移，8=健康检查，9=回滚）
+die_code() {
+  local code="$1"
+  shift
+  printf '[%s] ERROR: %s\n' "$(date '+%F %T')" "$*" >&2
+  exit "${code}"
+}
+
+# ---- 实例状态（v1.23：/setup 完成后由后端写 data/instance.json） ----
+instance_exists() { [[ -f "${INSTANCE_FILE}" ]]; }
+
+require_instance() {
+  instance_exists || die_code 2 "缺少 ${INSTANCE_FILE}：setup 未完成（先打开网页 /setup 初始化数据库与管理员）"
+}
+
+# 从 instance.json 解析连接串；兼容 databaseUrl / database.url / {host,port,user,password,name}
+instance_database_url() {
+  instance_exists || return 1
+  command -v node >/dev/null 2>&1 || return 1
+  INSTANCE_FILE="${INSTANCE_FILE}" node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    const j = JSON.parse(readFileSync(process.env.INSTANCE_FILE, "utf8"));
+    const pick = (...paths) =>
+      paths
+        .map((p) => p.split(".").reduce((o, k) => (o == null ? o : o[k]), j))
+        .find((v) => typeof v === "string" && v.trim());
+    let url = pick("databaseUrl", "databaseURL", "database.url", "db.url", "url");
+    if (!url) {
+      const db = j.database ?? j.db ?? {};
+      const host = db.host ?? "127.0.0.1";
+      const port = db.port ?? 5432;
+      const user = db.user ?? db.username;
+      const pass = db.password ?? "";
+      const name = db.name ?? db.database;
+      if (user && name) {
+        url = `postgres://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${host}:${port}/${name}`;
+      }
+    }
+    if (!url) process.exit(1);
+    process.stdout.write(url);
+  ' || return 1
+}
+
+
 require_cmd() {
   command -v "$1" >/dev/null 2>&1 || die "缺少命令：$1"
 }
 
 require_root() {
   [[ "$(id -u)" -eq 0 ]] || die "需要 root 执行（sudo bash $0 ...）"
+}
+
+# 仅测试/预演用：BOTC_ALLOW_NONROOT=1 时跳过 root 检查（生产不要设）
+require_root_or_override() {
+  if [[ "${BOTC_ALLOW_NONROOT:-0}" == "1" ]]; then
+    warn "BOTC_ALLOW_NONROOT=1：跳过 root 检查（仅测试用，应用用户改为当前用户）"
+    APP_USER="$(id -un)"
+    export BOTC_USER="${APP_USER}"
+    return 0
+  fi
+  require_root
+}
+
+# root 且系统用户存在时才 chown（预演/沙箱里没有 botc 用户）
+ensure_app_owner_recursive() {
+  local path="$1"
+  [[ "$(id -u)" -eq 0 ]] || return 0
+  id -u "${APP_USER}" >/dev/null 2>&1 || return 0
+  chown -R "${APP_USER}:${APP_USER}" "${path}"
 }
 
 # 以应用用户执行命令（root 下用 runuser，无 runuser 时退回 su）
@@ -66,6 +138,10 @@ env_get() {
   local key="$1" fallback="${2:-}" value
   # 注意 || true：键不存在时 grep 返回 1，set -e/pipefail 下不能让它中断脚本
   value="$(grep -E "^${key}=" "${ENV_FILE}" 2>/dev/null | tail -n 1 | cut -d= -f2- || true)"
+  # v1.23：数据库连接由 /setup 写入 instance.json，.env 不再必填 DATABASE_URL
+  if [[ -z "${value}" && "${key}" == "DATABASE_URL" ]]; then
+    value="$(instance_database_url || true)"
+  fi
   printf '%s' "${value:-${fallback}}"
 }
 
@@ -88,9 +164,9 @@ env_set() {
 app_env() {
   local key value
   for key in DATABASE_URL SESSION_SECRET PUBLIC_ORIGIN NODE_ENV PORT HOST TRUST_PROXY \
-    LOG_LEVEL TZ ICP_NUMBER ICP_POLICE_NUMBER ALLOW_GLOBAL_SCRIPTS IMAGE_HOST_ALLOWLIST \
-    AUTH_REGISTRATION_MODE AUTH_INVITE_CODE AUTH_LOGIN_RATE_LIMIT AUTH_REGISTER_RATE_LIMIT \
-    ENABLE_TEST_BOTS BOT_LATENCY MIGRATIONS_DIR; do
+    BOTC_DATA_DIR APP_DATA_DIR LOG_LEVEL TZ ICP_NUMBER ICP_POLICE_NUMBER ALLOW_GLOBAL_SCRIPTS \
+    IMAGE_HOST_ALLOWLIST AUTH_REGISTRATION_MODE AUTH_INVITE_CODE AUTH_LOGIN_RATE_LIMIT \
+    AUTH_REGISTER_RATE_LIMIT ENABLE_TEST_BOTS BOT_LATENCY MIGRATIONS_DIR; do
     value="$(env_get "${key}")"
     if [[ -n "${value}" ]]; then export "${key}=${value}"; fi
   done
@@ -102,13 +178,18 @@ validate_env() {
   db="$(env_get DATABASE_URL)"
   secret="$(env_get SESSION_SECRET)"
   origin="$(env_get PUBLIC_ORIGIN)"
-  [[ -n "${db}" ]] || problems+=("DATABASE_URL 为空")
-  [[ "${db}" != *CHANGE_ME* ]] || problems+=("DATABASE_URL 仍是示例口令 CHANGE_ME")
-  [[ "${db}" == postgres://* || "${db}" == postgresql://* ]] || problems+=("DATABASE_URL 必须以 postgres:// 开头")
+  # v1.23：DATABASE_URL 由 /setup 写入 instance.json，安装阶段允许为空
+  if [[ -n "${db}" ]]; then
+    [[ "${db}" != *CHANGE_ME* ]] || problems+=("DATABASE_URL 仍是示例口令 CHANGE_ME")
+    [[ "${db}" == postgres://* || "${db}" == postgresql://* ]] || problems+=("DATABASE_URL 必须以 postgres:// 开头")
+  fi
   [[ ${#secret} -ge 32 ]] || problems+=("SESSION_SECRET 至少 32 字符（openssl rand -hex 32）")
   [[ "${secret}" != *CHANGE_ME* ]] || problems+=("SESSION_SECRET 仍是示例值")
-  [[ "${origin}" == http://* || "${origin}" == https://* ]] || problems+=("PUBLIC_ORIGIN 必须带协议，如 https://botc.example.com")
-  [[ "${origin}" != */ ]] || problems+=("PUBLIC_ORIGIN 不能以 / 结尾")
+  # PUBLIC_ORIGIN 可为空（按反代 Host 推导），填了才校验格式
+  if [[ -n "${origin}" ]]; then
+    [[ "${origin}" == http://* || "${origin}" == https://* ]] || problems+=("PUBLIC_ORIGIN 必须带协议，如 https://botc.example.com")
+    [[ "${origin}" != */ ]] || problems+=("PUBLIC_ORIGIN 不能以 / 结尾")
+  fi
   if ((${#problems[@]} > 0)); then
     warn "配置检查未通过（${ENV_FILE}）："
     printf '  - %s\n' "${problems[@]}" >&2
@@ -190,85 +271,189 @@ prune_releases() {
 }
 
 # ---- 源码同步（rsync 优先，缺失时退回 tar，不依赖额外安装） ----
+# sync_source <src> [dest]，dest 默认 APP_DIR（v1.23 安装/升级都同步到 releases/<version>）
 sync_source() {
-  local src="$1"
+  local src="$1" dest="${2:-${APP_DIR}}"
   [[ -f "${src}/package.json" ]] || die "源目录不像是仓库根：${src}"
+  mkdir -p "${dest}"
   local excludes=(
     --exclude=.git --exclude=node_modules --exclude=.dev --exclude=dist
     --exclude=coverage --exclude=.env --exclude=.env.local --exclude=.env.development
-    --exclude=.releases --exclude=.pg-baseline-exception --exclude=.deploy.lock
+    --exclude=releases --exclude=data --exclude=.releases --exclude=.pnpm-store
+    --exclude=.pg-baseline-exception --exclude=.deploy.lock
     --exclude='.pg-verify-api.log' --exclude='*.log'
   )
   if command -v rsync >/dev/null 2>&1; then
-    rsync -a --delete "${excludes[@]}" "${src}/" "${APP_DIR}/"
+    rsync -a --delete "${excludes[@]}" "${src}/" "${dest}/"
   else
     warn "未安装 rsync，改用 tar 覆盖（不会删除源里已删除的文件）"
     tar -C "${src}" -cf - \
       --exclude=./.git --exclude=./node_modules --exclude=./.dev --exclude=./dist \
       --exclude=./apps/api/dist --exclude=./apps/web/dist --exclude=./coverage \
       --exclude=./.env --exclude=./.env.local --exclude=./.env.development \
-      --exclude=./.releases --exclude=./.pg-baseline-exception --exclude=./.deploy.lock \
+      --exclude=./releases --exclude=./data --exclude=./.releases --exclude=./.pnpm-store \
+      --exclude=./.pg-baseline-exception --exclude=./.deploy.lock \
       --exclude=./.pg-verify-api.log --exclude='*.log' . |
-      tar -C "${APP_DIR}" -xf -
+      tar -C "${dest}" -xf -
   fi
-  # 格外保护：任何情况下都不要让 .env 被源目录内容覆盖
-  [[ -f "${ENV_FILE}" ]] || warn "同步后仍无 ${ENV_FILE}（install.sh 会生成）"
+  if [[ "${dest}" == "${APP_DIR}" && ! -f "${ENV_FILE}" ]]; then
+    warn "同步后仍无 ${ENV_FILE}（install.sh 会生成）"
+  fi
 }
 
-# ---- 依赖 / 构建（一律在 ${APP_DIR} 内执行：源码目录可能只是上传包的解压位置） ----
+# ---- 依赖 / 构建（以 sudo -u botc 在指定 release 目录执行） ----
 pnpm_cmd() {
+  local dir="$1"
+  shift
   local registry="${NPM_REGISTRY:-}"
   local prefix=(env HOME="${APP_DIR}" CI=1 PNPM_STORE_DIR="${PNPM_STORE_DIR}")
   if [[ -n "${registry}" ]]; then prefix+=(npm_config_registry="${registry}"); fi
-  run_as_user "${prefix[@]}" bash -c 'cd "$1" || exit 1; shift; exec pnpm "$@"' _ "${APP_DIR}" "$@"
+  run_as_user "${prefix[@]}" bash -c 'cd "$1" || exit 1; shift; exec pnpm "$@"' _ "${dir}" "$@"
 }
 
 install_deps() {
+  local dir="${1:-${APP_DIR}}"
   mkdir -p "${PNPM_STORE_DIR}"
-  chown "${APP_USER}:${APP_USER}" "${PNPM_STORE_DIR}"
-  log "安装依赖（pnpm install --frozen-lockfile）"
-  pnpm_cmd install --frozen-lockfile
+  if [[ "$(id -u)" -eq 0 ]]; then chown "${APP_USER}:${APP_USER}" "${PNPM_STORE_DIR}"; fi
+  log "安装依赖（pnpm install --frozen-lockfile，用户 ${APP_USER}，store=${PNPM_STORE_DIR}）"
+  # 必须显式 --store-dir：仓库 .npmrc 可能指向别处，保证 store 与 releases 同分区、硬链接复用
+  pnpm_cmd "${dir}" install --frozen-lockfile --store-dir "${PNPM_STORE_DIR}"
 }
 
 build_app() {
-  log "构建 web + api（pnpm build）"
-  pnpm_cmd build
-  [[ -f "${API_DIST}/index.js" ]] || die "构建后缺少 ${API_DIST}/index.js"
-  [[ -f "${WEB_DIST}/index.html" ]] || die "构建后缺少 ${WEB_DIST}/index.html"
+  local dir="${1:-${APP_DIR}}"
+  log "构建 web + api（pnpm build，用户 ${APP_USER}）"
+  pnpm_cmd "${dir}" build
+  [[ -f "${dir}/apps/api/dist/index.js" ]] || die "构建后缺少 ${dir}/apps/api/dist/index.js"
+  [[ -f "${dir}/apps/web/dist/index.html" ]] || die "构建后缺少 ${dir}/apps/web/dist/index.html"
 }
 
-# ---- 静态资源同步到 1Panel 站点根 ----
+# ---- release 目录（v1.23：releases/<version> + current/previous 软链） ----
+release_dir() { printf '%s/%s' "${RELEASES_DIR}" "$1"; }
+
+list_release_dirs() {
+  [[ -d "${RELEASES_DIR}" ]] || return 0
+  find "${RELEASES_DIR}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -r
+}
+
+current_release_name() {
+  [[ -L "${CURRENT_LINK}" || -d "${CURRENT_LINK}" ]] || return 0
+  readlink "${CURRENT_LINK}" 2>/dev/null | sed 's#.*/##'
+}
+
+previous_release_name() {
+  [[ -L "${PREVIOUS_LINK}" || -d "${PREVIOUS_LINK}" ]] || return 0
+  readlink "${PREVIOUS_LINK}" 2>/dev/null | sed 's#.*/##'
+}
+
+# current 切换后刷新派生路径（WEB_DIST/API_DIST 必须指向新 release）
+refresh_active_paths() {
+  if [[ -d "${CURRENT_LINK}" ]]; then ACTIVE_DIR="${CURRENT_LINK}"; else ACTIVE_DIR="${APP_DIR}"; fi
+  API_DIR="${ACTIVE_DIR}/apps/api"
+  WEB_DIR="${ACTIVE_DIR}/apps/web"
+  API_DIST="${API_DIR}/dist"
+  WEB_DIST="${WEB_DIR}/dist"
+}
+
+# 原子切换 current；旧 current 变成 previous（previous 只在成功校验后保留）
+switch_current() {
+  local version="$1" old
+  [[ -n "${version}" ]] || die "switch_current 需要版本号"
+  [[ -f "$(release_dir "${version}")/apps/api/dist/index.js" ]] || die "release 不完整：$(release_dir "${version}")"
+  old="$(current_release_name)"
+  ln -sfn "releases/${version}" "${APP_DIR}/.current.tmp"
+  mv -T "${APP_DIR}/.current.tmp" "${CURRENT_LINK}"
+  if [[ -n "${old}" && "${old}" != "${version}" ]]; then
+    ln -sfn "releases/${old}" "${APP_DIR}/.previous.tmp"
+    mv -T "${APP_DIR}/.previous.tmp" "${PREVIOUS_LINK}"
+  fi
+  refresh_active_paths
+  log "current → ${version}${old:+（上一版 ${old}）}"
+}
+
+# 保留最近 N 个 release（默认 3），跳过 current/previous 与 keep 指定版本
+prune_release_dirs() {
+  local keep="${1:-3}" idx=0 name cur prev
+  cur="$(current_release_name)"
+  prev="$(previous_release_name)"
+  while IFS= read -r name; do
+    [[ -n "${name}" ]] || continue
+    idx=$((idx + 1))
+    ((idx > keep)) || continue
+    [[ "${name}" == "${cur}" || "${name}" == "${prev}" ]] && continue
+    rm -rf "${RELEASES_DIR:?}/${name}"
+    log "清理旧 release：${name}"
+  done < <(list_release_dirs)
+  # store 回收只在 release 清理后执行，避免误删正在用的包
+  if command -v pnpm >/dev/null 2>&1 && [[ -d "${PNPM_STORE_DIR}" ]]; then
+    run_as_user pnpm store prune --store-dir "${PNPM_STORE_DIR}" >/dev/null 2>&1 || true
+  fi
+}
+
+disk_free_mb() {
+  local path="${1:-${APP_DIR}}"
+  mkdir -p "${path}"
+  df -Pm "${path}" | awk 'NR==2 {print $4}'
+}
+
+# 一次性 setup token：/opt/botc/data/setup-token（0600，属主 botc）；只在 setup 未完成时存在
+setup_token_rotate() {
+  local token
+  mkdir -p "${DATA_DIR}"
+  token="$(openssl rand -hex 32)"
+  printf '%s\n' "${token}" >"${SETUP_TOKEN_FILE}"
+  chown "${APP_USER}:${APP_USER}" "${DATA_DIR}" "${SETUP_TOKEN_FILE}" 2>/dev/null || true
+  chmod 700 "${DATA_DIR}" 2>/dev/null || true
+  chmod 600 "${SETUP_TOKEN_FILE}"
+  printf '%s' "${token}"
+}
+
+# ---- 静态资源同步到 1Panel 站点根（v1.23：root 同步，644/755，botc 与 1Panel 只读） ----
 web_root() {
   env_get WEB_ROOT ""
 }
 
 sync_static() {
-  local root
+  local root tmp f base item name
   root="$(web_root)"
   [[ -n "${root}" ]] || {
-    warn "WEB_ROOT 未配置，跳过静态资源同步（1Panel 站点根需指向 apps/web/dist 或本脚本的同步目标）"
+    warn "WEB_ROOT 未配置，跳过静态资源同步（1Panel 站点根需指向本脚本的同步目标）"
     return 0
   }
   [[ -d "${root}" ]] || die "WEB_ROOT 不存在：${root}（先在 1Panel 建静态站点）"
-  log "同步静态资源 → ${root}"
-  # SPA 只有带 hash 的 assets 会变，先写 assets 再换 index.html，避免读到半套文件
+  [[ -f "${WEB_DIST}/index.html" ]] || die "缺少 ${WEB_DIST}/index.html（先构建）"
+  log "同步静态资源 → ${root}（root:root 644/755）"
+
+  # 1) 先上带 hash 的 assets；再清理本版不存在的旧 hash 文件
   mkdir -p "${root}/assets"
   cp -a "${WEB_DIST}/assets/." "${root}/assets/"
-  # 清理上一版遗留的 hash 资源（只删 assets 下、当前版不存在的文件）
-  local f base
   for f in "${root}/assets"/*; do
     [[ -e "${f}" ]] || continue
     base="$(basename "${f}")"
     [[ -e "${WEB_DIST}/assets/${base}" ]] || rm -f "${f}"
   done
-  cp -a "${WEB_DIST}/index.html" "${root}/index.html"
-  # 其它静态文件（favicon 等）：存在才拷
-  local item name
+
+  # 2) 其余静态文件（favicon 等），跳过 assets 与 index.html
   for item in "${WEB_DIST}"/*; do
     name="$(basename "${item}")"
     [[ "${name}" == "assets" || "${name}" == "index.html" ]] && continue
     cp -a "${item}" "${root}/${name}"
   done
+
+  # 3) 最后原子替换 index.html，避免 nginx 读到半个文件或短暂 600
+  tmp="${root}/.index.html.$$"
+  cp "${WEB_DIST}/index.html" "${tmp}"
+  chmod 644 "${tmp}"
+  mv -T "${tmp}" "${root}/index.html"
+
+  # 4) 统一属主/权限：root:root，目录 755、文件 644（不给 botc 写权限）
+  if [[ "$(id -u)" -eq 0 ]]; then
+    chown -R root:root "${root}"
+    find "${root}" -type d -exec chmod 755 {} +
+    find "${root}" -type f -exec chmod 644 {} +
+  else
+    warn "非 root：跳过 chown/chmod（预演模式）"
+  fi
   sync -f "${root}" 2>/dev/null || true
 }
 
