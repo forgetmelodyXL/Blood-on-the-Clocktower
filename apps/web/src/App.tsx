@@ -18,8 +18,13 @@ const Register = lazy(() =>
   import('./pages/Register').then((module) => ({ default: module.Register })),
 );
 const Me = lazy(() => import('./pages/Me').then((module) => ({ default: module.Me })));
+/** 首次安装与用户管理独立拆包：不把魔典相关代码带进安装页。 */
+const Setup = lazy(() => import('./pages/Setup').then((module) => ({ default: module.Setup })));
+const AdminUsers = lazy(() =>
+  import('./pages/AdminUsers').then((module) => ({ default: module.AdminUsers })),
+);
 
-type Page = 'hall' | 'create' | 'login' | 'register' | 'me' | null;
+type Page = 'hall' | 'create' | 'login' | 'register' | 'me' | 'setup' | 'admin' | null;
 
 /** `/g/:roomCode/log`：日志页的唯一深链入口（房内顶栏 pushState 进入）。 */
 function logRoomOf(pathname: string): string | null {
@@ -46,6 +51,8 @@ function pageOf(pathname: string): Page {
   if (path === '/login') return 'login';
   if (path === '/register') return 'register';
   if (path === '/me') return 'me';
+  if (path === '/setup') return 'setup';
+  if (path === '/admin/users') return 'admin';
   return null;
 }
 
@@ -316,6 +323,15 @@ export default function App() {
     setDeepLink(logRoom);
   };
 
+  // 安装页是独立 shell（设计 §19）：不渲染站点页脚与任何游戏导航。
+  if (page === 'setup') {
+    return (
+      <Suspense fallback={<p className="panel-hint">正在加载安装向导…</p>}>
+        <Setup onNavigate={navigate} />
+      </Suspense>
+    );
+  }
+
   return (
     <div className={`app-root ${page ? 'is-page' : view || logRoom ? 'is-room' : 'is-page'}`}>
       <div className="app-content">
@@ -338,6 +354,8 @@ export default function App() {
                 <Login onNavigate={navigate} />
               ) : page === 'register' ? (
                 <Register onNavigate={navigate} />
+              ) : page === 'admin' ? (
+                <AdminUsers onNavigate={navigate} />
               ) : (
                 <Me onNavigate={navigate} />
               )}

@@ -4224,3 +4224,644 @@ textarea {
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   }
 }
+
+/* ===========================================================================
+ * 首次安装（设计 §19 / D48~D50）
+ * 独立 shell：不复用大厅页头，安装完成后整页消失。
+ * ========================================================================= */
+.setup-page {
+  min-block-size: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  overflow-x: hidden;
+}
+
+.setup-topbar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-block-size: var(--topbar-h);
+  padding-inline: var(--gutter);
+  background: var(--bg-shell);
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.setup-topbar-meta {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.setup-shell {
+  inline-size: min(720px, 100%);
+  margin-inline: auto;
+  padding: clamp(16px, 4vw, 48px) var(--gutter) var(--space-12);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-inline-size: 0;
+}
+
+.setup-head h1 {
+  margin: var(--space-2) 0;
+  font-family: var(--font-display);
+  font-size: var(--display-title);
+}
+
+.setup-eyebrow {
+  margin: 0;
+  color: var(--text-link);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+
+.setup-stepper {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-inline-size: 0;
+  padding-block-end: var(--space-3);
+  border-block-end: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.setup-step.is-current {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.setup-step.is-done {
+  color: var(--text-secondary);
+}
+
+.setup-step-dot {
+  flex: none;
+  inline-size: 22px;
+  block-size: 22px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-full);
+  font-size: var(--text-2xs);
+}
+
+.setup-step.is-current .setup-step-dot {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.setup-step.is-done .setup-step-dot {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.setup-security {
+  margin: 0;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--state-warning);
+  border-radius: var(--radius-md);
+  background: rgb(217 164 65 / 8%);
+  color: var(--state-warning);
+  font-size: var(--text-xs);
+  line-height: var(--leading-relaxed);
+}
+
+.setup-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: clamp(16px, 2.4vw, 28px);
+  min-inline-size: 0;
+}
+
+.setup-card h2 {
+  margin: 0;
+  font-size: var(--text-xl);
+}
+
+.setup-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.setup-field-wide {
+  grid-column: 1 / -1;
+}
+
+.setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.setup-detail {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-4);
+  max-block-size: 180px;
+  overflow: auto;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.setup-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--accent-muted);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+}
+
+.setup-progress p {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.setup-progress ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.setup-progress li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.setup-progress li::before {
+  content: '';
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  animation: setup-pulse 1s var(--ease-standard) infinite alternate;
+}
+
+.setup-bar {
+  block-size: 4px;
+  border-radius: var(--radius-full);
+  background: var(--bg-inset);
+  overflow: hidden;
+}
+
+.setup-bar span {
+  display: block;
+  inline-size: 40%;
+  block-size: 100%;
+  background: var(--accent);
+  animation: setup-bar 1.3s var(--ease-standard) infinite;
+}
+
+@keyframes setup-pulse {
+  from {
+    opacity: 0.3;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes setup-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.setup-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.setup-summary div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-block-end: var(--space-2);
+  border-block-end: 1px dashed var(--border-subtle);
+}
+
+.setup-summary dt {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.setup-summary dd {
+  margin: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.setup-tips {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding-inline-start: var(--space-6);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+}
+
+/* ===========================================================================
+ * 用户管理（设计 §20 / D50~D52）
+ * ========================================================================= */
+.admin-entry {
+  white-space: nowrap;
+}
+
+.admin-page {
+  inline-size: min(1200px, 100%);
+  margin-inline: auto;
+  padding: clamp(16px, 3vw, 40px) var(--gutter) var(--space-12);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-inline-size: 0;
+  overflow-x: hidden;
+}
+
+.admin-topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding-block-end: var(--space-4);
+  border-block-end: 1px solid var(--border-subtle);
+  min-inline-size: 0;
+}
+
+.brand-button {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  min-block-size: var(--touch-target);
+}
+
+.admin-topbar-title {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.admin-topbar-me {
+  margin-inline-start: auto;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.admin-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-5);
+}
+
+.admin-head h1 {
+  margin: 0 0 var(--space-2);
+  font-family: var(--font-display);
+  font-size: var(--display-title);
+}
+
+.admin-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.admin-search {
+  flex: 1 1 240px;
+  min-inline-size: 0;
+  min-block-size: var(--input-min-h);
+  padding-inline: var(--space-4);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.admin-search:focus-visible {
+  outline: var(--stroke-focus) solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+.admin-count {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.admin-table {
+  overflow: auto;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  min-inline-size: 0;
+}
+
+.admin-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 1.3fr) minmax(150px, 1.1fr) 96px 150px 132px minmax(
+      140px,
+      auto
+    );
+  gap: var(--space-4);
+  align-items: center;
+  min-inline-size: 940px;
+  padding: var(--space-4) var(--space-5);
+  border-block-start: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
+}
+
+.admin-row:first-child {
+  border-block-start: 0;
+}
+
+.admin-head-row {
+  background: var(--bg-shell);
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-caps);
+}
+
+.admin-user {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.admin-avatar {
+  flex: none;
+  inline-size: 28px;
+  block-size: 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-full);
+  background: var(--bg-overlay);
+  color: var(--accent-strong);
+  font-family: var(--font-display);
+}
+
+.admin-nickname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-muted {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.admin-reason {
+  display: block;
+  max-inline-size: 220px;
+  margin-block-start: var(--space-2);
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-sessions {
+  color: var(--state-success);
+}
+
+.admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.admin-self {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.admin-actions-head {
+  text-align: end;
+}
+
+.admin-notice {
+  margin: 0;
+}
+
+.admin-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-9);
+  text-align: center;
+}
+
+.admin-empty h1,
+.admin-empty h2 {
+  margin: 0;
+  font-size: var(--text-xl);
+}
+
+.admin-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.admin-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  inline-size: min(460px, 100%);
+}
+
+.admin-dialog h3 {
+  margin: 0;
+}
+
+.admin-dialog-eyebrow {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.admin-skeleton {
+  grid-template-columns: 2fr 1fr 1fr;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setup-bar span,
+  .setup-progress li::before {
+    animation: none;
+  }
+
+  .setup-bar span {
+    inline-size: 100%;
+    opacity: 0.6;
+  }
+}
+
+@media (max-width: 760px) {
+  /* 窄屏入口收回玩家主页（设计 §20.1），顶部栏只留品牌与页面名。 */
+  .admin-entry {
+    display: none;
+  }
+
+  .admin-topbar-title {
+    display: none;
+  }
+
+  .admin-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .admin-table {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    overflow: visible;
+    background: transparent;
+    border: 0;
+  }
+
+  .admin-head-row {
+    display: none;
+  }
+
+  .admin-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-2) var(--space-4);
+    min-inline-size: 0;
+    padding: var(--space-4);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background: var(--bg-raised);
+  }
+
+  .admin-cell[data-label]::before {
+    content: attr(data-label) ' · ';
+    color: var(--text-tertiary);
+    font-size: var(--text-xs);
+  }
+
+  .admin-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+
+  .admin-reason {
+    max-inline-size: 100%;
+    white-space: normal;
+  }
+
+  .admin-pager {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 640px) {
+  .setup-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .setup-stepper {
+    gap: var(--space-1);
+    font-size: var(--text-2xs);
+  }
+
+  .setup-step {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+}
+
+@media (max-width: 430px) {
+  /* 430 下不允许横向溢出：表单与按钮改为整行，长邮箱/原因是唯一换行点。 */
+  .setup-stepper {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .setup-step {
+    flex: 1 1 40%;
+  }
+
+  .setup-actions .btn,
+  .setup-card .btn {
+    flex: 1 1 100%;
+    min-block-size: var(--touch-target);
+  }
+
+  .admin-toolbar .segmented {
+    inline-size: 100%;
+  }
+
+  .admin-toolbar .segmented button {
+    flex: 1;
+  }
+
+  .admin-toolbar .admin-count {
+    margin-inline-start: auto;
+  }
+
+  .admin-row {
+    padding: var(--space-3);
+  }
+
+  .admin-actions .btn {
+    min-block-size: var(--touch-target);
+  }
+
+  .admin-dialog {
+    padding: var(--space-5);
+  }
+
+  .modal-actions .btn {
+    min-block-size: var(--touch-target);
+  }
+}

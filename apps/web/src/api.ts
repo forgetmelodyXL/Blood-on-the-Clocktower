@@ -3,6 +3,8 @@ import type { ChatMessage, CommandType, GameView, LogKind, LogPage } from '@botc
 export interface ApiError {
   code: string;
   message: string;
+  /** setup 的失败分类（network/auth/permission/version/migration…），只在安装页使用。 */
+  details?: Record<string, unknown>;
 }
 
 export type ApiResult<T> = ({ ok: true } & T) | { ok: false; error: ApiError };
@@ -27,6 +29,8 @@ export interface AuthUser {
   /** 服务端只回传掩码邮箱；游客为 null。 */
   email: string | null;
   emailVerified: boolean;
+  /** 管理入口只对 admin 渲染；服务端仍逐请求校验（§2.20）。 */
+  role: 'user' | 'admin';
 }
 
 export interface MeProfile extends AuthUser {
@@ -363,4 +367,156 @@ export function getLog(
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   const search = params.toString();
   return request<LogPage>(`/api/games/${encodeURIComponent(key)}/log${search ? `?${search}` : ''}`);
+}
+
+// ---- 首次安装（§2.19） ---------------------------------------------------
+// 口令只放请求头，不进 URL / body / 本地存储；页面刷新后需重新粘贴。
+
+export interface SetupStatus {
+  initialized: boolean;
+  mode?: string;
+  version: string;
+}
+
+export interface SetupDbConfig {
+  host: string;
+  port: number;
+  database: string;
+  user: string;
+  password: string;
+  ssl?: boolean;
+}
+
+export interface SetupDbTestResult {
+  serverVersion: string;
+  latencyMs: number;
+  /** false 表示库还不存在，db/init 会自动创建。 */
+  databaseExists: boolean;
+}
+
+export interface SetupInitResult {
+  migrated: boolean;
+  migrations: number;
+  created?: boolean;
+  alreadyInitialized?: boolean;
+}
+
+async function setupRequest<T>(
+  token: string,
+  path: string,
+  init: RequestInit = {},
+): Promise<ApiResult<T>> {
+  const headers: Record<string, string> = {
+    'x-setup-token': token,
+    ...(init.body ? { 'content-type': 'application/json' } : {}),
+  };
+  const response = await fetch(path, {
+    ...init,
+    headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
+    credentials: 'same-origin',
+  });
+  const body = (await response.json()) as ApiResult<T>;
+  return body;
+}
+
+export function getSetupStatus() {
+  return request<{ initialized: boolean; mode?: string; version: string }>('/api/setup/status');
+}
+
+export function verifySetupToken(token: string) {
+  return setupRequest<Record<string, never>>(token, '/api/setup/token', { method: 'POST' });
+}
+
+export function setupDbTest(token: string, config: SetupDbConfig) {
+  return setupRequest<SetupDbTestResult>(token, '/api/setup/db/test', {
+    method: 'POST',
+    body: JSON.stringify(config),
+  });
+}
+
+export function setupDbInit(token: string) {
+  return setupRequest<SetupInitResult>(token, '/api/setup/db/init', { method: 'POST' });
+}
+
+export function setupCreateAdmin(
+  token: string,
+  input: { email: string; nickname: string; password: string },
+) {
+  return setupRequest<{ userId: string; alreadyInitialized?: boolean }>(token, '/api/setup/admin', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function setupFinish(token: string) {
+  return setupRequest<{ finished: boolean }>(token, '/api/setup/finish', { method: 'POST' });
+}
+
+// ---- 超级管理员 / 用户管理（§2.20） --------------------------------------
+
+export interface AdminUser {
+  id: string;
+  nickname: string;
+  emailMasked: string | null;
+  role: 'user' | 'admin';
+  status: 'active' | 'disabled';
+  disabledAt: number | null;
+  disabledReason: string | null;
+  lastLoginAt: number | null;
+  createdAt: number;
+  sessionCount: number;
+}
+
+export interface AdminUserPage {
+  users: AdminUser[];
+  nextCursor: string | null;
+}
+
+export function listAdminUsers(
+  query: {
+    q?: string;
+    status?: 'all' | 'active' | 'disabled';
+    cursor?: string;
+    limit?: number;
+  } = {},
+) {
+  const params = new URLSearchParams();
+  if (query.q) params.set('q', query.q);
+  if (query.status) params.set('status', query.status);
+  if (query.cursor) params.set('cursor', query.cursor);
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  const search = params.toString();
+  return request<AdminUserPage>(`/api/admin/users${search ? `?${search}` : ''}`);
+}
+
+async function adminRequest<T>(path: string, init: RequestInit = {}): Promise<ApiResult<T>> {
+  const headers: Record<string, string> = init.body ? { 'content-type': 'application/json' } : {};
+  const response = await fetch(path, {
+    ...init,
+    headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
+    credentials: 'same-origin',
+  });
+  if (response.status === 204) return { ok: true } as ApiResult<T>;
+  return (await response.json()) as ApiResult<T>;
+}
+
+export function disableUser(userId: string, reason: string) {
+  return adminRequest<Record<string, never>>(
+    `/api/admin/users/${encodeURIComponent(userId)}/disable`,
+    { method: 'POST', body: JSON.stringify({ reason }) },
+  );
+}
+
+export function enableUser(userId: string) {
+  return adminRequest<Record<string, never>>(
+    `/api/admin/users/${encodeURIComponent(userId)}/enable`,
+    { method: 'POST' },
+  );
+}
+
+export function forceLogoutUser(userId: string) {
+  return adminRequest<{ revokedSessions: number }>(
+    `/api/admin/users/${encodeURIComponent(userId)}/logout`,
+    { method: 'POST' },
+  );
 }

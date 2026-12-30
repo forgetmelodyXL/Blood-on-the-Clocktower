@@ -16,6 +16,7 @@
     "lint:content": "pnpm --filter @botc/content lint:content",
     "test:content": "pnpm --filter @botc/content test",
     "test:api": "pnpm --filter @botc/api test",
+    "test:admin": "pnpm --filter @botc/api test:admin",
     "db:migrate": "pnpm --filter @botc/api db:migrate",
     "test": "pnpm run test:engine && pnpm run test:projection && pnpm run test:content && pnpm run lint:content && pnpm run test:api",
     "build": "pnpm --filter @botc/web build && pnpm --filter @botc/api build",

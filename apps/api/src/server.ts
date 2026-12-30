@@ -15,6 +15,7 @@ import type { PgPool } from './db/pool';
 import { GameRepository } from './db/games';
 import { SessionRepository } from './db/sessions';
 import { AuthEventRepository } from './db/authEvents';
+import { AdminRepository } from './db/admin';
 import { isUniqueViolation, type StoredUser } from './db/users';
 import { ScriptRepository } from './db/scripts';
 import { UserRepository } from './db/users';
@@ -147,6 +148,20 @@ const ChatQuery = z
   })
   .strict();
 
+/** 管理端用户列表（§2.20.3）：搜索按昵称/邮箱前缀，keyset 分页，上限 100。 */
+const AdminUserQuery = z
+  .object({
+    q: z.string().trim().max(120).optional(),
+    status: z.enum(['active', 'disabled', 'all']).optional(),
+    cursor: z.string().min(3).max(200).optional(),
+    limit: z.coerce.number().int().min(1).max(100).optional(),
+  })
+  .strict();
+const AdminAuditQuery = z
+  .object({ limit: z.coerce.number().int().min(1).max(50).optional() })
+  .strict();
+const DisableReasonBody = z.object({ reason: z.string().max(400) }).strict();
+
 function parseCookieHeader(header: string | undefined): string | null {
   if (!header) return null;
   for (const part of header.split(';')) {
@@ -180,6 +195,7 @@ export async function buildServer(options: {
   const usersRepo = new UserRepository(options.pool);
   const sessionRepo = new SessionRepository(options.pool);
   const authEventsRepo = new AuthEventRepository(options.pool);
+  const adminRepo = new AdminRepository(options.pool);
   const sessionService = new SessionService(sessionRepo);
   const voice = options.voice ?? new NullVoiceProvider();
   const gameSockets = new Map<string, Set<string>>();
@@ -242,6 +258,28 @@ export async function buildServer(options: {
       sockets.get(socketId)?.disconnect(true);
     }
     sidSockets.delete(sid);
+  };
+
+  /** 管理端禁用/强制下线：只清会话缓存；socket 由 `disconnectUserSockets` 带事件关闭。 */
+  const forgetUserSessions = (userId: string) => {
+    for (const [sid, cached] of [...sessionCache.entries()]) {
+      if (cached.user.userId !== userId) continue;
+      sessionCache.delete(sid);
+      sidBySessionId.delete(cached.sessionId);
+      sidSockets.delete(sid);
+    }
+  };
+
+  /** 主动断开某用户的全部 socket；禁用带 `ACCOUNT_DISABLED`（§2.20.4）。 */
+  const disconnectUserSockets = (userId: string, event: 'account.disabled' | 'account.logout') => {
+    for (const socket of [...sockets.values()]) {
+      if (socket.data.userId !== userId) continue;
+      socket.emit(event, {
+        reason: event === 'account.disabled' ? 'ACCOUNT_DISABLED' : 'FORCED_LOGOUT',
+      });
+      // 先让事件出队再断开：立刻 disconnect 会把排队中的包一起丢掉。
+      setTimeout(() => socket.disconnect(true), 50);
+    }
   };
 
   const sessionOf = async (sid: string | undefined): Promise<StoredUser | null> => {
@@ -343,6 +381,20 @@ export async function buildServer(options: {
     return user;
   };
 
+  /** 管理端权限（§2.20.2）：`loadSession` 之后再判角色，前端隐藏入口不算防护。 */
+  const requireAdmin = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<StoredUser | null> => {
+    const user = await requireUser(request, reply);
+    if (!user) return null;
+    if (user.role !== 'admin') {
+      await fail(reply, { code: 'ADMIN_REQUIRED', message: '需要管理员权限' });
+      return null;
+    }
+    return user;
+  };
+
   /** presence 变化走 public 广播，不写事件（§2.6）。 */
   const broadcastPresence = (gameId: string, seat: number, connected: boolean) => {
     const members = gameSockets.get(gameId);
@@ -435,6 +487,24 @@ export async function buildServer(options: {
         error: { code: 'AUTH_FORBIDDEN', message: '请求来源不被信任' },
       });
     }
+  });
+
+  /**
+   * 禁用检查放在会话层（§2.20.2）：禁用后 5 秒内所有请求失效，不需要等 session 过期。
+   * 登录与登出例外——登录走统一的 `INVALID_CREDENTIALS`，登出要能清掉残留 cookie。
+   */
+  app.addHook('onRequest', async (request, reply) => {
+    if (request.url === '/healthz' || request.url === '/api/config') return;
+    if (request.url.startsWith('/api/auth/login')) return;
+    if (request.url.startsWith('/api/auth/logout')) return;
+    const sid = request.cookies[SESSION_COOKIE];
+    if (!sid) return;
+    const user = await sessionOf(sid);
+    if (!user?.disabledAt) return;
+    await reply.code(ERROR_STATUS.INVALID_CREDENTIALS).send({
+      ok: false,
+      error: { code: 'INVALID_CREDENTIALS', message: '账号不可用，请重新登录' },
+    });
   });
 
   app.addHook('onSend', async (request, reply, payload) => {
@@ -659,6 +729,8 @@ export async function buildServer(options: {
     kind: user.kind,
     email: maskEmail(user.email),
     emailVerified: user.emailVerified,
+    /** 前端据此显示管理入口；服务端仍逐请求校验（§2.20.2）。 */
+    role: user.role,
   });
 
   const needsEmail = (user: StoredUser) => user.kind === 'account' && user.email === null;
@@ -687,6 +759,7 @@ export async function buildServer(options: {
       kind: profile.user.kind,
       email: maskEmail(profile.user.email),
       emailVerified: profile.user.emailVerified,
+      role: profile.user.role,
       createdAt: profile.createdAt,
       gameCount: profile.gameCount,
       needsEmail: needsEmail(profile.user),
@@ -833,6 +906,8 @@ export async function buildServer(options: {
 
     const user = await usersRepo.findById(resolved.value.userId);
     if (!user) return badCredentials(reply);
+    // 禁用与"密码错"返回同一个码，避免枚举（§2.20.4）。
+    if (user.disabledAt) return badCredentials(reply);
     failures.reset(user.userId);
     await usersRepo.setLockedUntil(user.userId, null);
     await startSession(request, reply, user);
@@ -955,6 +1030,118 @@ export async function buildServer(options: {
         .send({ ok: false, error: { code: 'AUTH_REQUIRED', message: '未登录' } });
     }
     return { ok: true, user: publicUser(user), needsEmail: needsEmail(user) };
+  });
+
+  // ---- 超级管理员与用户管理（§2.20，D50~D52） ---------------------------
+  const codePointLength = (value: string) => [...value].length;
+
+  app.get('/api/admin/users', async (request, reply) => {
+    const admin = await requireAdmin(request, reply);
+    if (!admin) return;
+    const parsed = AdminUserQuery.safeParse(request.query);
+    if (!parsed.success) {
+      return fail(reply, { code: 'INVALID_COMMAND', message: '查询参数不合法' });
+    }
+    let cursor: { createdAt: string; id: string } | null = null;
+    if (parsed.data.cursor) {
+      const index = parsed.data.cursor.lastIndexOf('|');
+      const createdAt = parsed.data.cursor.slice(0, index);
+      const id = parsed.data.cursor.slice(index + 1);
+      if (index <= 0 || !id) {
+        return fail(reply, { code: 'INVALID_COMMAND', message: '游标不合法' });
+      }
+      cursor = { createdAt, id };
+    }
+    const page = await adminRepo.listUsers({
+      q: parsed.data.q?.trim() ?? '',
+      status: parsed.data.status ?? 'all',
+      cursor,
+      limit: parsed.data.limit ?? 20,
+    });
+    return { ok: true, users: page.users, nextCursor: page.nextCursor };
+  });
+
+  app.post('/api/admin/users/:id/disable', async (request, reply) => {
+    const admin = await requireAdmin(request, reply);
+    if (!admin) return;
+    const parsed = DisableReasonBody.safeParse(request.body);
+    const reason = parsed.success ? parsed.data.reason.trim() : '';
+    const length = codePointLength(reason);
+    if (!parsed.success || length < 2 || length > 100) {
+      return fail(reply, { code: 'INVALID_REASON', message: '请填写禁用原因（2–100 字）' });
+    }
+    const { id } = request.params as { id: string };
+    const target = await usersRepo.findById(id);
+    if (!target) return fail(reply, { code: 'USER_NOT_FOUND', message: '用户不存在' });
+
+    const outcome = await adminRepo.disable({
+      actorId: admin.userId,
+      targetId: id,
+      reason,
+      ip: clientIp(request),
+    });
+    if (!outcome.ok) return fail(reply, outcome.error);
+
+    // 会话已在事务内删除，这里清内存缓存；随后断 socket、结束等待中的房间。
+    forgetUserSessions(id);
+    disconnectUserSockets(id, 'account.disabled');
+    for (const roomId of outcome.waitingRoomIds) {
+      const ended = await store.execute(
+        roomId,
+        { userId: id, nickname: target.nickname },
+        {
+          id: randomUUID(),
+          type: 'game.end',
+          payload: {},
+        },
+      );
+      if (!ended.ok) {
+        request.log.warn(
+          { gameId: roomId, code: ended.error.code },
+          '禁用说书人后结束等待房间失败',
+        );
+      }
+    }
+    return reply.code(204).send();
+  });
+
+  app.post('/api/admin/users/:id/enable', async (request, reply) => {
+    const admin = await requireAdmin(request, reply);
+    if (!admin) return;
+    const { id } = request.params as { id: string };
+    const outcome = await adminRepo.enable({
+      actorId: admin.userId,
+      targetId: id,
+      ip: clientIp(request),
+    });
+    if (!outcome.ok) return fail(reply, outcome.error);
+    return reply.code(204).send();
+  });
+
+  /** 强制下线：只删会话并断 socket，不改账号状态与座位（§2.20.3）。 */
+  app.post('/api/admin/users/:id/logout', async (request, reply) => {
+    const admin = await requireAdmin(request, reply);
+    if (!admin) return;
+    const { id } = request.params as { id: string };
+    const outcome = await adminRepo.forceLogout({
+      actorId: admin.userId,
+      targetId: id,
+      ip: clientIp(request),
+    });
+    if (!outcome.ok) return fail(reply, outcome.error);
+    forgetUserSessions(id);
+    disconnectUserSockets(id, 'account.logout');
+    return { ok: true, revokedSessions: outcome.revokedSessions };
+  });
+
+  app.get('/api/admin/audit', async (request, reply) => {
+    const admin = await requireAdmin(request, reply);
+    if (!admin) return;
+    const parsed = AdminAuditQuery.safeParse(request.query);
+    if (!parsed.success) {
+      return fail(reply, { code: 'INVALID_COMMAND', message: '查询参数不合法' });
+    }
+    return { ok: true, entries: await adminRepo.audit(parsed.data.limit ?? 50) };
   });
 
   // ---- 玩家主页（§2.15.13） ---------------------------------------------
@@ -1479,7 +1666,7 @@ export async function buildServer(options: {
       }
       const sid = parseCookieHeader(socket.handshake.headers.cookie);
       const user = await sessionOf(sid ?? undefined);
-      if (!user || !sid) {
+      if (!user || !sid || user.disabledAt) {
         next(new Error('unauthorized'));
         return;
       }
@@ -1498,9 +1685,28 @@ export async function buildServer(options: {
   io.on('connection', (socket) => {
     sockets.set(socket.id, socket);
 
+    /** 事件分发前再查一次禁用（内存缓存，禁用操作会主动失效缓存并断开连接）。 */
+    const blocked = (): boolean => {
+      const sid = socket.data.sid as string | undefined;
+      return Boolean(sid && sessionCache.get(sid)?.user.disabledAt);
+    };
+    const rejectBlocked = (
+      ack?: (result: CommandOutcome | { ok: false; error: EngineError }) => void,
+    ) => {
+      ack?.({
+        ok: false,
+        error: { code: 'INVALID_CREDENTIALS', message: '账号不可用，请重新登录' },
+      });
+      socket.disconnect(true);
+    };
+
     socket.on(
       'game.join',
       async (payload: { gameId?: string }, ack?: (result: unknown) => void) => {
+        if (blocked()) {
+          rejectBlocked(ack);
+          return;
+        }
         const gameId = payload?.gameId;
         try {
           const live = gameId ? await store.ensure(gameId) : null;
@@ -1533,6 +1739,10 @@ export async function buildServer(options: {
         envelope: unknown,
         ack?: (result: CommandOutcome | { ok: false; error: EngineError }) => void,
       ) => {
+        if (blocked()) {
+          rejectBlocked(ack);
+          return;
+        }
         const gameId = socket.data.gameId as string | undefined;
         if (!gameId) {
           ack?.({ ok: false, error: { code: 'GAME_NOT_FOUND', message: '尚未加入对局' } });
