@@ -141,7 +141,7 @@ if ((ROLLBACK == 1)); then
   fi
   switch_current "${target}"
   systemctl restart "${SERVICE}"
-  if ! wait_http "$(local_health_url)" 30 2; then
+  if ! wait_healthy 30; then
     journalctl -u "${SERVICE}" -n 40 --no-pager >&2 || true
     die_code 9 "回滚后健康检查失败，需人工介入"
   fi
@@ -295,7 +295,7 @@ switch_current "${latest}"
 if ! systemctl restart "${SERVICE}"; then
   warn "重启命令失败，尝试回滚上一版"
 else
-  if wait_http "$(local_health_url)" 30 2 &&
+  if wait_healthy 30 && [[ "${HEALTH_MODE}" == "normal" ]] &&
     curl -fsS --max-time 5 -o /dev/null "http://$(env_get HOST 127.0.0.1):$(env_get PORT 8080)/api/config"; then
     log "健康检查通过（/healthz + /api/config）"
     {
@@ -315,7 +315,7 @@ if [[ -n "${cur}" ]] && build_ok "${cur}"; then
   warn "新版本校验失败，回滚到 ${cur}（数据库不回滚）"
   switch_current "${cur}"
   systemctl restart "${SERVICE}" || true
-  if wait_http "$(local_health_url)" 30 2; then
+  if wait_healthy 30; then
     warn "已回滚并恢复服务：${cur}；失败原因见上方日志"
     exit 8
   fi

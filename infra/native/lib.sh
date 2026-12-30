@@ -396,16 +396,61 @@ disk_free_mb() {
   df -Pm "${path}" | awk 'NR==2 {print $4}'
 }
 
-# 一次性 setup token：/opt/botc/data/setup-token（0600，属主 botc）；只在 setup 未完成时存在
-setup_token_rotate() {
+# 一次性 setup token：由 API 在 setup 模式启动时自行生成/重写（v1.23 契约），
+# 脚本只读取校验文件权限，不参与生成，避免覆盖后打印出作废口令。
+setup_token_read() {
+  [[ -f "${SETUP_TOKEN_FILE}" ]] || return 1
   local token
-  mkdir -p "${DATA_DIR}"
-  token="$(openssl rand -hex 32)"
-  printf '%s\n' "${token}" >"${SETUP_TOKEN_FILE}"
-  chown "${APP_USER}:${APP_USER}" "${DATA_DIR}" "${SETUP_TOKEN_FILE}" 2>/dev/null || true
-  chmod 700 "${DATA_DIR}" 2>/dev/null || true
-  chmod 600 "${SETUP_TOKEN_FILE}"
+  token="$(tr -d '\r\n' <"${SETUP_TOKEN_FILE}")"
+  [[ -n "${token}" ]] || return 1
   printf '%s' "${token}"
+}
+
+wait_setup_token() {
+  local timeout="${1:-15}" i=0
+  while ((i < timeout)); do
+    if setup_token_read >/dev/null 2>&1; then
+      chmod 600 "${SETUP_TOKEN_FILE}" 2>/dev/null || true
+      return 0
+    fi
+    sleep 1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+# 健康检查：setup 模式 {ok:true,mode:'setup',db:'not-configured'}，正常模式 {ok:true,db:'up'}
+HEALTH_MODE=""
+health_mode() {
+  local body mode
+  body="$(curl -fsS --max-time 3 "$(local_health_url)" 2>/dev/null)" || return 1
+  mode="$(printf '%s' "${body}" | node -e '
+    let s = "";
+    process.stdin.on("data", (d) => (s += d)).on("end", () => {
+      try {
+        const j = JSON.parse(s);
+        if (j.ok === true && j.mode === "setup") return process.stdout.write("setup");
+        if (j.ok === true && j.db === "up") return process.stdout.write("normal");
+      } catch {}
+      process.exit(1);
+    });
+  ' 2>/dev/null)" || return 1
+  [[ -n "${mode}" ]] || return 1
+  HEALTH_MODE="${mode}"
+  return 0
+}
+
+wait_healthy() {
+  local timeout="${1:-30}" interval="${2:-2}" waited=0
+  while ((waited < timeout)); do
+    if health_mode; then
+      log "健康检查通过：$(local_health_url)（mode=${HEALTH_MODE}，第 $((waited / interval + 1)) 次）"
+      return 0
+    fi
+    sleep "${interval}"
+    waited=$((waited + interval))
+  done
+  return 1
 }
 
 # ---- 静态资源同步到 1Panel 站点根（v1.23：root 同步，644/755，botc 与 1Panel 只读） ----

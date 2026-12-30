@@ -16,6 +16,7 @@
 set -Eeuo pipefail
 # shellcheck source=./lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+require_root_or_override
 
 DRY_RUN=0
 CHECK=0
@@ -32,7 +33,9 @@ while (($# > 0)); do
 done
 
 require_env_file
-[[ -f "${API_DIST}/migrate.js" ]] || die "缺少 ${API_DIST}/migrate.js：先安装依赖并构建（sudo bash infra/native/upgrade.sh --skip-backup）"
+# v1.23：迁移只对已完成 /setup 的实例执行；连接串来自 instance.json（.env 可覆盖）
+require_instance
+[[ -f "${API_DIST}/migrate.js" ]] || die "缺少 ${API_DIST}/migrate.js：先安装依赖并构建（sudo bash infra/native/upgrade.sh）"
 [[ -d "${API_DIST}/migrations" ]] || die "缺少 ${API_DIST}/migrations：构建时未拷贝 SQL（检查 apps/api/tsup.config.ts）"
 
 app_env
@@ -118,6 +121,9 @@ JS
         warn "临时库 ${VERIFY_DB} 删除失败，请手工 drop（它不参与生产）"
       fi
     fi
+    if [[ -n "${VERIFY_DATA_DIR:-}" && "${VERIFY_DATA_DIR}" == /tmp/* ]]; then
+      rm -rf -- "${VERIFY_DATA_DIR}"
+    fi
   }
   trap cleanup_verify EXIT
 
@@ -139,17 +145,53 @@ JS
   [[ "${APPLIED}" == "${EXPECTED}" ]] || die "验证失败：迁移记录 ${APPLIED} 条，期望 ${EXPECTED} 条"
   [[ "${CHECK_OUT}" == *'"missing":""'* ]] || die "验证失败：临时库缺少表（${CHECK_OUT}）"
 
-  log "② 冒烟：临时 API 127.0.0.1:${VERIFY_PORT}（库=${VERIFY_DB}）"
+  log "② 冒烟：临时 API 127.0.0.1:${VERIFY_PORT}（库=${VERIFY_DB}，正常模式）"
+  # v1.23：production 下无 instance.json 会进 setup 模式，冒烟要的是正常模式 → 写临时 instance.json
+  VERIFY_DATA_DIR="$(mktemp -d)"
+  VERIFY_INSTANCE="${VERIFY_DATA_DIR}/instance.json"
+  VERIFY_URL_ENV="${VERIFY_URL}" VERIFY_INSTANCE="${VERIFY_INSTANCE}" node -e '
+    const { writeFileSync } = require("node:fs");
+    const url = new URL(process.env.VERIFY_URL_ENV);
+    writeFileSync(
+      process.env.VERIFY_INSTANCE,
+      JSON.stringify(
+        {
+          version: 1,
+          databaseUrl: process.env.VERIFY_URL_ENV,
+          database: {
+            host: url.hostname,
+            port: Number(url.port || 5432),
+            user: decodeURIComponent(url.username),
+            database: decodeURIComponent(url.pathname.replace(/^\//, "")),
+          },
+          adminUserId: "verify-smoke",
+          createdAt: new Date().toISOString(),
+        },
+        null,
+        2,
+      ) + "\n",
+      { mode: 0o600 },
+    );
+  '
   (
     cd "${API_DIR}"
-    DATABASE_URL="${VERIFY_URL}" HOST=127.0.0.1 PORT="${VERIFY_PORT}" NODE_ENV=production \
+    DATABASE_URL="${VERIFY_URL}" INSTANCE_CONFIG="${VERIFY_INSTANCE}" BOTC_DATA_DIR="${VERIFY_DATA_DIR}" \
+      HOST=127.0.0.1 PORT="${VERIFY_PORT}" NODE_ENV=production \
       PUBLIC_ORIGIN="$(env_get PUBLIC_ORIGIN https://localhost)" LOG_LEVEL=warn \
       exec node dist/index.js
   ) >"${APP_DIR}/.pg-verify-api.log" 2>&1 &
   SMOKE_PID=$!
-  if ! wait_http "http://127.0.0.1:${VERIFY_PORT}/healthz" 30 1; then
+  SMOKE_OK=0
+  for _ in $(seq 1 30); do
+    if curl -fsS --max-time 3 "http://127.0.0.1:${VERIFY_PORT}/healthz" 2>/dev/null | grep -q '"db":"up"'; then
+      SMOKE_OK=1
+      break
+    fi
+    sleep 1
+  done
+  if ((SMOKE_OK == 0)); then
     tail -n 30 "${APP_DIR}/.pg-verify-api.log" >&2 || true
-    die "验证失败：临时 API 健康检查未通过（日志 ${APP_DIR}/.pg-verify-api.log）"
+    die "验证失败：临时 API 未进入正常模式（/healthz 无 db:up；日志 ${APP_DIR}/.pg-verify-api.log）"
   fi
   curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:${VERIFY_PORT}/api/config" ||
     die "验证失败：/api/config 不可用"

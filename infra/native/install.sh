@@ -171,14 +171,13 @@ SETUP_TOKEN=""
 if instance_exists; then
   log "检测到 ${INSTANCE_FILE}：实例已初始化，本次不执行数据库迁移（升级请用 upgrade.sh）"
 else
-  SETUP_TOKEN="$(setup_token_rotate)"
-  log "未检测到 ${INSTANCE_FILE}：setup 模式（不建库、不迁移）"
-  log "一次性 setup token 已写入 ${SETUP_TOKEN_FILE}（0600，${APP_USER}）"
+  log "未检测到 ${INSTANCE_FILE}：以 setup 模式启动（不建库、不迁移）"
+  log "setup token 由 API 启动时自行生成到 ${SETUP_TOKEN_FILE}（0600，${APP_USER}）"
 fi
 
 if ((REHEARSAL == 1)); then
   switch_current "${VERSION}"
-  log "预演：已切换 ${CURRENT_LINK} → releases/${VERSION}（systemd 未安装）"
+  log "预演：已切换 ${CURRENT_LINK} → releases/${VERSION}（systemd 未安装，API 未启动）"
 else
   NODE_BIN="$(command -v node)"
   install -m 644 "${NATIVE_DIR}/botc-api.service" "${SYSTEMD_DIR}/${SERVICE}.service"
@@ -191,15 +190,22 @@ else
   switch_current "${VERSION}"
   systemctl restart "${SERVICE}"
   if instance_exists; then
-    if ! wait_http "$(local_health_url)" 30 2; then
+    if ! wait_healthy 30; then
       journalctl -u "${SERVICE}" -n 40 --no-pager >&2 || true
       die_code 8 "启动后健康检查未通过"
     fi
+    [[ "${HEALTH_MODE}" == "normal" ]] || warn "instance.json 存在但健康检查仍报 setup 模式，请检查 BOTC_DATA_DIR=$DATA_DIR 是否与后端一致"
   else
-    if wait_http "$(local_health_url)" 20 2; then
-      log "setup 模式 API 已就绪"
+    if wait_healthy 30; then
+      [[ "${HEALTH_MODE}" == "setup" ]] && log "setup 模式 API 已就绪（db=not-configured）"
     else
-      warn "setup 模式健康检查未通过（HTTP /healthz 不通）——按后端契约排查：journalctl -u ${SERVICE} -n 50"
+      journalctl -u "${SERVICE}" -n 40 --no-pager >&2 || true
+      warn "setup 模式健康检查未通过——按后端契约排查：journalctl -u ${SERVICE} -n 50"
+    fi
+    if wait_setup_token 15; then
+      SETUP_TOKEN="$(setup_token_read)"
+    else
+      warn "未读到 ${SETUP_TOKEN_FILE}：口令见 systemctl status ${SERVICE} / journalctl -u ${SERVICE} -n 30 的启动横幅"
     fi
   fi
 fi
@@ -217,19 +223,19 @@ cat <<EOF
   版本      : ${VERSION}（${CURRENT_LINK} → releases/${VERSION}）
   服务      : ${SERVICE}（127.0.0.1:8080）
   数据目录  : ${DATA_DIR}
-  setup 状态: $([[ -n "${SETUP_TOKEN}" ]] && echo "等待网页 /setup 初始化" || echo "已初始化（instance.json 存在）")
+  setup 状态: $(instance_exists && echo "已初始化（instance.json 存在）" || echo "等待网页 /setup 初始化")
 EOF
 
 if [[ -n "${SETUP_TOKEN}" ]]; then
   cat <<EOF
 
-一次性 setup token（只显示这一次，已写入 ${SETUP_TOKEN_FILE}，0600）：
+一次性 setup token（0600，只显示这一次；每次进入 setup 模式都会重新生成）：
   ${SETUP_TOKEN}
 
 下一步：
   1) 在 1Panel 建静态站点（根目录 ${WEB_ROOT_ARG:-<站点根>}），反代 /api、/socket.io 到 127.0.0.1:8080
   2) 配 HTTPS 后打开 https://<域名>/setup，填入数据库信息并创建首个管理员
-  3) 完成后后端会删除 ${SETUP_TOKEN_FILE} 并写 ${INSTANCE_FILE}；之后才能 upgrade.sh
+  3) finish 后后端写 ${INSTANCE_FILE}、删 token 并退出，由 systemd 拉起进入正常模式
 EOF
 fi
 
