@@ -165,7 +165,7 @@ describe('聊天历史接口（M6）', () => {
     expect(all).toHaveLength(5);
     expect(new Set(all.map((message) => message.id)).size).toBe(5);
     expect(all.map((message) => message.text).sort()).toEqual(
-      ['一', '二', '三', '四', '1 号与 2 号开始耳语'].sort(),
+      ['一', '二', '三', '四', '1 号与 2 号开始私聊'].sort(),
     );
     expect(all.filter((message) => message.system)).toHaveLength(1);
 

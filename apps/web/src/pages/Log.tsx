@@ -13,6 +13,7 @@ const KIND_TABS: Array<{ key: LogKind; label: string }> = [
   { key: 'all', label: '全部' },
   { key: 'chat', label: '发言' },
   { key: 'system', label: '系统' },
+  { key: 'action', label: '行动' },
   { key: 'mine', label: '与我有关' },
 ];
 
@@ -250,10 +251,10 @@ export function Log({ roomKey, inRoom, onBack }: Props) {
 
   const viewer = page?.viewer ?? null;
   const viewerSeat = viewer?.seat ?? null;
-  const isSt = viewer?.kind === 'st';
+  const isSt = viewer?.kind === 'storyteller';
   const seatName = (seat: number | undefined): string => {
     if (seat === undefined) return '';
-    const found = page?.seats.find((item) => item.index === seat);
+    const found = page?.seats.find((item) => item.seat === seat);
     return `${seat} 号${found?.nickname ? ` ${found.nickname}` : ''}`;
   };
 
@@ -447,7 +448,7 @@ export function Log({ roomKey, inRoom, onBack }: Props) {
       {newCount > 0 && status === 'ready' ? (
         <div className="log-newbar" data-testid="log-new-bar">
           <i className="log-newdot" aria-hidden="true" />
-          <b>有 {newCount} 条新记录</b>
+          <b>有 {newCount >= 99 ? '99+' : newCount} 条新记录</b>
           <span className="log-hint log-newhint">日志不自动插入，点击才刷新</span>
           <span className="spacer" />
           <button

@@ -250,6 +250,9 @@ function applyEvent(state: GameTruth, event: GameEvent): void {
     case 'TimerSet':
       state.timer = { kind: event.payload.kind, endsAt: event.payload.endsAt };
       return;
+    case 'NightInfoDelivered':
+      // 投递即事实，不改变状态；玩家个人日志由日志页按事件派生（D44）。
+      return;
     case 'TimerCleared':
       state.timer = null;
       return;

@@ -44,6 +44,7 @@ export const EVENT_TYPES = [
   'PhaseChanged',
   'NightQueueBuilt',
   'NightStepResolved',
+  'NightInfoDelivered',
   'NominationMade',
   'VoteCast',
   'NominationResolved',
@@ -90,6 +91,11 @@ export interface EventPayloads {
     seatIndex: number | null;
     note: string | null;
   };
+  /**
+   * 夜间信息（§2.5 I4）：单播给该座位，并作为玩家个人日志"我收到的夜间信息"的**唯一载体**（D44）。
+   * 说书人推进夜序时录入原文即发出；说书人另在 `dm:st` 手打的内容不重复生成日志条目。
+   */
+  NightInfoDelivered: { seat: number; text: string };
   NominationMade: {
     nominationId: string;
     nominatorSeat: number;

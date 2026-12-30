@@ -9,7 +9,16 @@ import {
 } from '@botc/contracts';
 import type { PoolClient } from 'pg';
 import type { PgPool } from './pool';
-import type { ChatPage, ChatRecord, GamePersistence, GameSnapshot, GameStatus } from './types';
+import type {
+  ChatPage,
+  ChatPosition,
+  ChatRecord,
+  EventPosition,
+  GamePersistence,
+  GameSnapshot,
+  GameStatus,
+  SourceWindow,
+} from './types';
 
 export type { GameSnapshot, GameStatus } from './types';
 
@@ -198,12 +207,56 @@ export class GameRepository implements GamePersistence {
     }));
   }
 
-  async loadGameChats(gameId: string): Promise<ChatRecord[]> {
+  async loadEventPage(gameId: string, window: SourceWindow<EventPosition>): Promise<GameEvent[]> {
+    const params: unknown[] = [gameId];
+    let where = 'game_id = $1';
+    if (window.position) {
+      params.push(window.position.at, window.position.seq);
+      const atParam = params.length - 1;
+      const seqParam = params.length;
+      const op = window.direction === 'older' ? '<' : '>';
+      where += ` AND (at ${op} $${atParam} OR (at = $${atParam} AND seq ${op} $${seqParam}))`;
+    }
+    params.push(window.limit);
+    const order = window.direction === 'older' ? 'DESC' : 'ASC';
+    const result = await this.pool.query<EventRow>(
+      `SELECT seq, type, payload, actor_user_id, visibility, at FROM events
+       WHERE ${where}
+       ORDER BY at ${order}, seq ${order}
+       LIMIT $${params.length}`,
+      params,
+    );
+    return result.rows.map(
+      (row) =>
+        ({
+          seq: Number(row.seq),
+          type: row.type,
+          payload: row.payload,
+          actorUserId: row.actor_user_id,
+          visibility: row.visibility,
+          at: Number(row.at),
+        }) as GameEvent,
+    );
+  }
+
+  async loadChatPage(gameId: string, window: SourceWindow<ChatPosition>): Promise<ChatRecord[]> {
+    const params: unknown[] = [gameId];
+    let where = 'game_id = $1';
+    if (window.position) {
+      params.push(window.position.at, window.position.id);
+      const atParam = params.length - 1;
+      const idParam = params.length;
+      const op = window.direction === 'older' ? '<' : '>';
+      where += ` AND (at ${op} $${atParam} OR (at = $${atParam} AND id ${op} $${idParam}))`;
+    }
+    params.push(window.limit);
+    const order = window.direction === 'older' ? 'DESC' : 'ASC';
     const result = await this.pool.query<ChatRow>(
       `SELECT id, channel, sender_seat, text, at, system FROM chats
-       WHERE game_id = $1
-       ORDER BY at, id`,
-      [gameId],
+       WHERE ${where}
+       ORDER BY at ${order}, id ${order}
+       LIMIT $${params.length}`,
+      params,
     );
     return result.rows.map((row) => ({
       id: row.id,
@@ -213,6 +266,26 @@ export class GameRepository implements GamePersistence {
       at: Number(row.at),
       system: row.system === true,
     }));
+  }
+
+  async loadPhaseEvents(gameId: string): Promise<GameEvent[]> {
+    const result = await this.pool.query<EventRow>(
+      `SELECT seq, type, payload, actor_user_id, visibility, at FROM events
+       WHERE game_id = $1 AND type = 'PhaseChanged'
+       ORDER BY seq`,
+      [gameId],
+    );
+    return result.rows.map(
+      (row) =>
+        ({
+          seq: Number(row.seq),
+          type: row.type,
+          payload: row.payload,
+          actorUserId: row.actor_user_id,
+          visibility: row.visibility,
+          at: Number(row.at),
+        }) as GameEvent,
+    );
   }
 
   async updateScriptVersion(

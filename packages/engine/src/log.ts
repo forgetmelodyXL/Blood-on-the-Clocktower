@@ -15,10 +15,11 @@ import { roleCardOf } from './project';
 import type { ScriptRules } from './types';
 
 /**
- * 对局日志投影（§2.18 / D37）。
+ * 对局日志投影（§2.18 / D37 / D41）。
  * - 可见性只走 `isVisibleTo`，其内部复用实时投递用的 `canReceiveEvent`，日志不会成为旁路；
  * - 事件正文只来自 `logSummary` 的白名单字段，`payload` 没有下发通道；
- * - 聊天正文在落库时已是外发文本，只需按频道可读性过滤。
+ * - 聊天正文在落库时已是外发文本，只需按频道可读性过滤；
+ * - 分页由调用方按"有界多轮补取"驱动（D43），这里只提供单行投影与判权。
  */
 
 /** `logSummary` 的唯一输出形状：没有 `payload` 透传通道。 */
@@ -28,7 +29,6 @@ export interface LogSummary {
   roleCard?: RoleCard;
 }
 
-/** 每个类型的日志正文；`null` 表示该收件人没有可展示的摘要（不是权限判断）。 */
 const PHASE_TEXT: Record<Phase, string> = {
   lobby: '大厅',
   setup: '配板',
@@ -65,6 +65,14 @@ export function isVisibleTo(event: GameEvent, viewer: Viewer, settings: GameSett
   return canReceiveEvent(event.visibility, viewer);
 }
 
+/**
+ * 日志读取权限（D42）：参与者随时可读；非参与者（旁观）只在**已结束**的对局放行，
+ * 按旁观 `player` 视野投影。进行中若也放行，任何人都能静默围观任意一局。
+ */
+export function canReadLog(truth: GameTruth, viewer: Viewer): boolean {
+  return viewer.kind !== 'spectator' || truth.phase === 'ended';
+}
+
 function whisperLine(viewer: Viewer, a: number, b: number, action: string): string {
   if (viewer.kind === 'player' && (viewer.seat === a || viewer.seat === b)) {
     return `你与 ${viewer.seat === a ? b : a} 号 ${action}`;
@@ -73,8 +81,8 @@ function whisperLine(viewer: Viewer, a: number, b: number, action: string): stri
 }
 
 /**
- * 事件 → 日志文本（章节 §2.18.1 的模板表）。只输出该收件人本就该知道的信息：
- * 说书人的身份类条目是文本，玩家侧只给"自己的牌"与"自己参与的私聊"。
+ * 事件 → 日志文本（§2.18.1 模板表）。只输出该收件人本就该知道的信息：
+ * 说书人的身份类条目是文本，玩家侧只给"自己的牌"、"我收到的夜间信息"与"我参与的私聊"。
  */
 export function logSummary(
   event: GameEvent,
@@ -117,6 +125,14 @@ export function logSummary(
       const { roleId, seatIndex, note } = event.payload;
       const who = seatIndex === null ? '' : `${seatIndex} 号 `;
       return { text: `${who}${roleName(script, roleId)} 已结算${note ? `：${note}` : ''}` };
+    }
+    case 'NightInfoDelivered': {
+      // 说书人已有 `NightStepResolved` 的同一条原文，不重复生成（D44）。
+      if (viewer.kind !== 'player' || viewer.seat !== event.payload.seat) return null;
+      return {
+        text: `你收到的夜间信息：${event.payload.text}`,
+        refs: { seat: event.payload.seat },
+      };
     }
     case 'NominationMade': {
       const { nominatorSeat, nomineeSeat, kind } = event.payload;
@@ -211,8 +227,8 @@ function eventSeats(event: GameEvent): number[] {
     case 'RoleAcked':
     case 'TokenAdded':
     case 'SeatDied':
-      return [event.payload.seat];
     case 'RoleAssigned':
+    case 'NightInfoDelivered':
       return [event.payload.seat];
     case 'NightStepResolved':
       return event.payload.seatIndex === null ? [] : [event.payload.seatIndex];
@@ -238,6 +254,7 @@ function eventKind(event: GameEvent): LogEntry['kind'] {
   switch (event.type) {
     case 'RoleAssigned':
     case 'NightStepResolved':
+    case 'NightInfoDelivered':
     case 'TokenAdded':
       return 'action';
     default:
@@ -269,23 +286,28 @@ export function canReadLogChannel(truth: GameTruth, viewer: Viewer, channel: str
   return dmSeats(channel).includes(viewer.seat);
 }
 
-interface Checkpoint {
+export interface LogCheckpoint {
   at: number;
   seq: number;
   day: number;
   phase: Phase;
 }
 
-function checkpointOf(truth: GameTruth, events: GameEvent[]): Checkpoint[] {
-  const list: Checkpoint[] = [{ at: -1, seq: -1, day: 0, phase: 'lobby' }];
-  for (const event of events) {
+/** 天/阶段只由 `PhaseChanged` 推导：历史视图不读当前态（D41-1）。 */
+export function checkpointsOf(phaseEvents: GameEvent[]): LogCheckpoint[] {
+  const list: LogCheckpoint[] = [{ at: -1, seq: -1, day: 0, phase: 'lobby' }];
+  for (const event of phaseEvents) {
     if (event.type !== 'PhaseChanged') continue;
     list.push({ at: event.at, seq: event.seq, day: event.payload.day, phase: event.payload.phase });
   }
-  return list;
+  return list.sort((a, b) => a.at - b.at || a.seq - b.seq);
 }
 
-function locate(checkpoints: Checkpoint[], at: number, seq: number): { day: number; phase: Phase } {
+function locate(
+  checkpoints: LogCheckpoint[],
+  at: number,
+  seq: number,
+): { day: number; phase: Phase } {
   let day = 0;
   let phase: Phase = 'lobby';
   for (const point of checkpoints) {
@@ -296,87 +318,120 @@ function locate(checkpoints: Checkpoint[], at: number, seq: number): { day: numb
   return { day, phase };
 }
 
+/** 一次投影请求的公共上下文：座位表与阶段检查点只算一次，逐行复用。 */
+export interface LogContext {
+  truth: GameTruth;
+  viewer: Viewer;
+  script: ScriptRules;
+  checkpoints: LogCheckpoint[];
+  seatOfUser: Map<string, number>;
+}
+
+export function logContextOf(
+  truth: GameTruth,
+  viewer: Viewer,
+  script: ScriptRules,
+  phaseEvents: GameEvent[],
+): LogContext {
+  const seatOfUser = new Map<string, number>();
+  for (const seat of truth.seats) {
+    if (seat.userId) seatOfUser.set(seat.userId, seat.index);
+  }
+  return { truth, viewer, script, checkpoints: checkpointsOf(phaseEvents), seatOfUser };
+}
+
+export function projectEventRow(ctx: LogContext, event: GameEvent): LogEntry | null {
+  if (event.type === 'ChatMessageSent') return null;
+  if (!isVisibleTo(event, ctx.viewer, ctx.truth.settings)) return null;
+  const summary = logSummary(event, ctx.viewer, ctx.script);
+  if (!summary) return null;
+  const { day, phase } = locate(ctx.checkpoints, event.at, event.seq);
+  const actorSeat = event.actorUserId ? ctx.seatOfUser.get(event.actorUserId) : undefined;
+  const seats = eventSeats(event);
+  const mine =
+    ctx.viewer.kind === 'st'
+      ? event.actorUserId === ctx.truth.stUserId
+      : ctx.viewer.kind === 'player' &&
+        (seats.includes(ctx.viewer.seat) || actorSeat === ctx.viewer.seat);
+  return {
+    id: `evt:${event.seq}`,
+    ts: event.at,
+    seq: event.seq,
+    kind: eventKind(event),
+    ...(actorSeat === undefined ? {} : { actorSeat }),
+    text: summary.text,
+    ...(summary.refs ? { refs: summary.refs } : {}),
+    day,
+    phase,
+    mine,
+  };
+}
+
+export function projectChatRow(ctx: LogContext, message: ChatMessage): LogEntry | null {
+  if (!canReadLogChannel(ctx.truth, ctx.viewer, message.channel)) return null;
+  // 发牌清空公聊只影响展示：等待厅发言不算对局日志（与聊天历史同口径）。
+  if (
+    message.channel === 'public' &&
+    ctx.truth.publicChatClearedAt !== null &&
+    message.at < ctx.truth.publicChatClearedAt
+  ) {
+    return null;
+  }
+  const { day, phase } = locate(ctx.checkpoints, message.at, Number.POSITIVE_INFINITY);
+  const seats = dmSeats(message.channel);
+  const mine =
+    ctx.viewer.kind === 'st'
+      ? message.channel === 'st-announce' ||
+        message.channel.startsWith('dm:st:') ||
+        (message.channel === 'public' && message.senderSeat === null)
+      : ctx.viewer.kind === 'player' &&
+        (message.senderSeat === ctx.viewer.seat || seats.includes(ctx.viewer.seat));
+  return {
+    id: `msg:${message.id}`,
+    ts: message.at,
+    kind: 'chat',
+    channel: message.channel,
+    ...(message.senderSeat === null ? {} : { actorSeat: message.senderSeat }),
+    text: message.text,
+    day,
+    phase,
+    mine,
+  };
+}
+
+/** 排序键 `(ts desc, id desc)`（§2.18.4）。 */
+export function sortLogEntries(entries: LogEntry[]): LogEntry[] {
+  return entries.sort((a, b) => b.ts - a.ts || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+}
+
 export interface RawLogInput {
   events: GameEvent[];
   chats: ChatMessage[];
 }
 
-/**
- * 两个源的只读合并投影（`projectLog(truth, viewer, entries)`）。不写库、不产生新状态；
- * 复盘导出复用它（导出 = 以旁观 `player` 视野投影一次）。
- */
+/** 全量投影（复盘脱敏/测试用）：调用方已拿到两个源的全部行。 */
 export function projectLog(
   truth: GameTruth,
   viewer: Viewer,
   input: RawLogInput,
   script: ScriptRules,
 ): LogEntry[] {
-  const checkpoints = checkpointOf(truth, input.events);
-  const seatOfUser = new Map<string, number>();
-  for (const seat of truth.seats) {
-    if (seat.userId) seatOfUser.set(seat.userId, seat.index);
-  }
+  const ctx = logContextOf(
+    truth,
+    viewer,
+    script,
+    input.events.filter((event) => event.type === 'PhaseChanged'),
+  );
   const entries: LogEntry[] = [];
-
   for (const event of input.events) {
-    if (event.type === 'ChatMessageSent') continue;
-    if (!isVisibleTo(event, viewer, truth.settings)) continue;
-    const summary = logSummary(event, viewer, script);
-    if (!summary) continue;
-    const { day, phase } = locate(checkpoints, event.at, event.seq);
-    const actorSeat = event.actorUserId ? seatOfUser.get(event.actorUserId) : undefined;
-    const seats = eventSeats(event);
-    const mine =
-      viewer.kind === 'st'
-        ? event.actorUserId === truth.stUserId
-        : viewer.kind === 'player' && (seats.includes(viewer.seat) || actorSeat === viewer.seat);
-    entries.push({
-      id: `evt:${event.seq}`,
-      ts: event.at,
-      seq: event.seq,
-      kind: eventKind(event),
-      ...(actorSeat === undefined ? {} : { actorSeat }),
-      text: summary.text,
-      ...(summary.refs ? { refs: summary.refs } : {}),
-      day,
-      phase,
-      mine,
-    });
+    const entry = projectEventRow(ctx, event);
+    if (entry) entries.push(entry);
   }
-
   for (const message of input.chats) {
-    if (!canReadLogChannel(truth, viewer, message.channel)) continue;
-    // 发牌清空公聊只影响展示：等待厅发言不算对局日志（与聊天历史同口径）。
-    if (
-      message.channel === 'public' &&
-      truth.publicChatClearedAt !== null &&
-      message.at < truth.publicChatClearedAt
-    ) {
-      continue;
-    }
-    const { day, phase } = locate(checkpoints, message.at, Number.POSITIVE_INFINITY);
-    const seats = dmSeats(message.channel);
-    const mine =
-      viewer.kind === 'st'
-        ? message.channel === 'st-announce' ||
-          message.channel.startsWith('dm:st:') ||
-          (message.channel === 'public' && message.senderSeat === null)
-        : viewer.kind === 'player' &&
-          (message.senderSeat === viewer.seat || seats.includes(viewer.seat));
-    entries.push({
-      id: `msg:${message.id}`,
-      ts: message.at,
-      kind: 'chat',
-      channel: message.channel,
-      ...(message.senderSeat === null ? {} : { actorSeat: message.senderSeat }),
-      text: message.text,
-      day,
-      phase,
-      mine,
-    });
+    const entry = projectChatRow(ctx, message);
+    if (entry) entries.push(entry);
   }
-
-  return entries.sort((a, b) => b.ts - a.ts || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+  return sortLogEntries(entries);
 }
 
 /** keyset 游标：`base64(ts:id)`（§2.18.4）。 */
@@ -399,9 +454,35 @@ export function decodeLogCursor(raw: string): { ts: number; id: string } | null 
   return { ts, id };
 }
 
-function matchesQuery(entry: LogEntry, query: LogQuery): boolean {
+export interface LogSourcePositions {
+  events: { at: number; seq: number } | null;
+  chats: { at: number; id: string } | null;
+}
+
+/**
+ * 把日志游标翻译成两个源各自的位置（D43：游标取最终返回的最后一条，不用任一源的 offset）。
+ * 同一毫秒内 `msg:` 排在 `evt:` 之前（id 倒序），跨源边界用空串 / 最大 seq 表达；
+ * 同一组位置既能用于"更早"（`<`）也能用于"更新"（`>`），方向由调用方的 SQL 比较符决定。
+ */
+export function logSourcePositions(cursor: string): LogSourcePositions | null {
+  const point = decodeLogCursor(cursor);
+  if (!point) return null;
+  if (point.id.startsWith('evt:')) {
+    const seq = Number(point.id.slice(4));
+    if (!Number.isFinite(seq)) return null;
+    return { events: { at: point.ts, seq }, chats: { at: point.ts, id: '' } };
+  }
+  return {
+    // `events.seq` 是 int4：用 int4 上限当"同毫秒内所有事件都比聊天旧"的哨兵，不能溢出到 bigint。
+    events: { at: point.ts, seq: 2_147_483_647 },
+    chats: { at: point.ts, id: point.id.slice(4) },
+  };
+}
+
+export function matchesQuery(entry: LogEntry, query: LogQuery): boolean {
   if (query.kind === 'chat' && entry.kind !== 'chat') return false;
-  // "系统"覆盖不含发言的全部条目（含行动），否则行动条目在筛选下无处可达。
+  if (query.kind === 'action' && entry.kind !== 'action') return false;
+  // "系统"是"系统记录"：含行动类条目（D41-6）。
   if (query.kind === 'system' && entry.kind === 'chat') return false;
   if (query.kind === 'mine' && !entry.mine) return false;
   if (query.day !== undefined && entry.day !== query.day) return false;
@@ -430,7 +511,7 @@ export function selectLogPage(
   return { entries: page, nextCursor };
 }
 
-/** D38 的"N 条新记录"：只数可见条目，不返回正文。 */
+/** D41-2 的"N 条新记录"：只数可见条目，不返回正文。 */
 export function countLogSince(entries: LogEntry[], query: LogQuery, cursor: string): number {
   const point = decodeLogCursor(cursor);
   if (!point) return 0;

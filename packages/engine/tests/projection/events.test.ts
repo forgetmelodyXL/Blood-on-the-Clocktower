@@ -46,6 +46,7 @@ const FIXTURES: { [K in EventType]: EventPayloads[K] } = {
     ],
   },
   NightStepResolved: { stepId: 'step-1', roleId: 'washerwoman', seatIndex: 1, note: null },
+  NightInfoDelivered: { seat: 1, text: '你看到两个玩家中有一个是间谍' },
   NominationMade: {
     nominationId: 'n1',
     nominatorSeat: 1,
@@ -85,6 +86,7 @@ const CANONICAL_VISIBILITY: { [K in EventType]: EventVisibility } = {
   PhaseChanged: 'public',
   NightQueueBuilt: 'st',
   NightStepResolved: 'st',
+  NightInfoDelivered: 'seat:1',
   NominationMade: 'public',
   VoteCast: 'public',
   NominationResolved: 'public',

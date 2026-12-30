@@ -4,6 +4,7 @@ import {
   engineError,
   officialRatio,
   parseChannelId,
+  seatVisibility,
   seatsVisibility,
   type EngineError,
   type GameEvent,
@@ -322,6 +323,15 @@ function advanceNight(
       { stepId: step.id, roleId: step.roleId, seatIndex: step.seatIndex, note },
       'st',
     );
+    // §2.5 I4：信息单播给该座位，同时是玩家日志里"我收到的夜间信息"的唯一来源（D44）。
+    const info = note?.trim();
+    if (step.seatIndex !== null && info) {
+      emit(
+        'NightInfoDelivered',
+        { seat: step.seatIndex, text: info },
+        seatVisibility(step.seatIndex),
+      );
+    }
   }
   if (!state.nightQueue.some((item) => item.status === 'pending')) {
     setPhase(state, 'dawn', ctx, emit);
@@ -685,7 +695,7 @@ function acceptWhisper(
       state,
       whisper,
       'open',
-      `${whisper.a} 号与 ${whisper.b} 号开始耳语`,
+      `${whisper.a} 号与 ${whisper.b} 号开始私聊`,
       ctx.now,
       emit,
     );
@@ -753,7 +763,7 @@ function endWhisper(
       state,
       whisper,
       'closed',
-      `${whisper.a} 号与 ${whisper.b} 号的耳语结束`,
+      `${whisper.a} 号与 ${whisper.b} 号的私聊结束`,
       ctx.now,
       emit,
     );

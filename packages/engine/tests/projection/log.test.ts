@@ -3,11 +3,13 @@ import type { GameEvent, GameTruth, Viewer } from '@botc/contracts';
 import { act, dealtGame, lobbyWithPlayers, testScript } from '../helpers';
 import {
   assertLogSafe,
+  canReadLog,
   canReadLogChannel,
   countLogSince,
   decodeLogCursor,
   encodeLogCursor,
   isVisibleTo,
+  logSourcePositions,
   projectLog,
   selectLogPage,
 } from '../../src';
@@ -290,5 +292,90 @@ describe('对局日志投影（§2.18 / D37 / D38）', () => {
     expect(isVisibleTo(assigned, { kind: 'player', seat: owner }, state.settings)).toBe(true);
     expect(isVisibleTo(assigned, { kind: 'player', seat: other }, state.settings)).toBe(false);
     expect(isVisibleTo(assigned, { kind: 'spectator' }, state.settings)).toBe(false);
+  });
+
+  it('D42 权限：旁观只读已结束的对局，进行中一律拒绝', () => {
+    const { state } = scenario();
+    expect(canReadLog(state, { kind: 'spectator' })).toBe(false);
+    expect(canReadLog({ ...state, phase: 'ended' }, { kind: 'spectator' })).toBe(true);
+    expect(canReadLog(state, { kind: 'player', seat: 1 })).toBe(true);
+    expect(canReadLog(state, { kind: 'st' })).toBe(true);
+  });
+
+  it('筛选补 action：system = 系统 + 行动，action 为独占筛选（D41-6）', () => {
+    const { state, events } = scenario();
+    const st = logOf(state, events, { kind: 'st' });
+    const action = selectLogPage(st, { kind: 'action', limit: 200 }).entries;
+    expect(action.length).toBeGreaterThan(0);
+    expect(action.every((entry) => entry.kind === 'action')).toBe(true);
+
+    const system = selectLogPage(st, { kind: 'system', limit: 200 }).entries;
+    expect(system.some((entry) => entry.kind === 'system')).toBe(true);
+    expect(system.some((entry) => entry.kind === 'action')).toBe(true);
+    expect(system.every((entry) => entry.kind !== 'chat')).toBe(true);
+  });
+
+  it('游标翻译成两个源的各自位置（同毫秒 msg 在 evt 之前）', () => {
+    expect(logSourcePositions(encodeLogCursor({ ts: 5, id: 'evt:7' }))).toEqual({
+      events: { at: 5, seq: 7 },
+      chats: { at: 5, id: '' },
+    });
+    expect(logSourcePositions(encodeLogCursor({ ts: 5, id: 'msg:m1' }))).toEqual({
+      events: { at: 5, seq: 2_147_483_647 },
+      chats: { at: 5, id: 'm1' },
+    });
+    expect(logSourcePositions('not-a-cursor')).toBeNull();
+  });
+
+  it('newCount 只算对该 viewer 可见的条目（说书人的私密操作不计入玩家）', () => {
+    const { state, events } = scenario();
+    const playerEntries = logOf(state, events, { kind: 'player', seat: 3 });
+    const stEntries = logOf(state, events, { kind: 'st' });
+    const pivot = playerEntries[Math.floor(playerEntries.length / 2)]!;
+    const since = encodeLogCursor(pivot);
+    const isNewer = (entry: { ts: number; id: string }) =>
+      entry.ts > pivot.ts || (entry.ts === pivot.ts && entry.id > pivot.id);
+    const expected = playerEntries.filter(isNewer).length;
+    expect(countLogSince(playerEntries, ALL, since)).toBe(expected);
+    // 同一段时间里还有 RoleAssigned / TokenAdded 等说书人专属条目，玩家不该被它们计数。
+    expect(countLogSince(stEntries, ALL, since)).toBeGreaterThan(expected);
+  });
+
+  it('夜间信息按 NightInfoDelivered 派生给目标座位，说书人不重复生成（D44）', () => {
+    let state = dealtGame();
+    const events: GameEvent[] = [];
+    const target = state.nightQueue.find((step) => step.seatIndex !== null);
+    if (!target) throw new Error('测试剧本没有带座位的夜序步骤');
+
+    for (let guard = 0; guard < 20 && state.phase === 'night'; guard += 1) {
+      const pending = state.nightQueue.find((step) => step.status === 'pending');
+      if (!pending) break;
+      const note = pending.id === target.id ? '你看到 2 号或 4 号里有一个间谍' : undefined;
+      const result = act(state, 'st', 'night.next', note ? { note } : {}, { now: 1_000 + guard });
+      if (!result.ok) throw new Error(result.error.code);
+      events.push(...result.events);
+      state = result.state;
+      if (pending.id === target.id) break;
+    }
+
+    const seat = target.seatIndex!;
+    const other = seat === 1 ? 2 : 1;
+    const own = logOf(state, events, { kind: 'player', seat }).filter((entry) =>
+      entry.text.startsWith('你收到的夜间信息'),
+    );
+    expect(own).toHaveLength(1);
+    expect(own[0]).toMatchObject({ kind: 'action', mine: true });
+    expect(own[0]!.text).toContain('间谍');
+
+    expect(
+      logOf(state, events, { kind: 'player', seat: other }).some((entry) =>
+        entry.text.startsWith('你收到的夜间信息'),
+      ),
+    ).toBe(false);
+    expect(
+      logOf(state, events, { kind: 'st' }).some((entry) =>
+        entry.text.startsWith('你收到的夜间信息'),
+      ),
+    ).toBe(false);
   });
 });

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { buildServer, type BuiltServer } from '../src/server';
 import { startTestDatabase, type TestDatabase } from './helpers/database';
 import { cookieOf, registerAccount } from './helpers/auth';
@@ -8,7 +9,7 @@ let db: TestDatabase;
 let server: BuiltServer;
 
 beforeAll(async () => {
-  db = await startTestDatabase(55443);
+  db = await startTestDatabase(55449);
   server = await buildServer({ pool: db.pool });
   await server.app.ready();
 });
@@ -33,6 +34,10 @@ interface LogBody {
   nextCursor: string | null;
   serverNow: number;
   newCount?: number;
+  roomCode: string;
+  scriptName: string;
+  viewer: { kind: 'player' | 'storyteller' | 'spectator'; seat: number | null };
+  seats: Array<{ seat: number; nickname: string }>;
 }
 
 async function command(cookie: string, gameId: string, type: string, payload: unknown = {}) {
@@ -144,15 +149,23 @@ describe('对局日志接口（§2.18 / D37 / D38）', () => {
     }
 
     // 旁观者：只看公共条目，且不含任何私聊内容。
+    // D42：进行中的对局，非参与者一律 FORBIDDEN（否则等于可静默围观）。
     const outsiderSession = await server.app.inject({
       method: 'POST',
       url: '/api/session',
       payload: { nickname: 'OUT' },
     });
-    const spectator = await fetchLog(cookieOf(outsiderSession.headers), gameId, '?limit=200');
-    expect(spectator.status).toBe(200);
-    expect(spectator.body.entries.every((entry) => !entry.channel?.startsWith('dm:'))).toBe(true);
-    expect(spectator.body.entries.some((entry) => entry.channel === 'public')).toBe(true);
+    const outsider = await fetchLog(cookieOf(outsiderSession.headers), gameId, '?limit=200');
+    expect(outsider.status).toBe(403);
+    expect(outsider.body.ok).toBe(false);
+
+    // context 只放不变字段：不得出现 alive / connected / role（D41-1）。
+    expect(p1Log.body.viewer).toEqual({ kind: 'player', seat: 1 });
+    expect(Object.keys(p1Log.body.seats[0]!).sort()).toEqual(['nickname', 'seat']);
+    const contextJson = JSON.stringify({ ...p1Log.body, entries: [] });
+    for (const key of ['alive', 'connected', 'trueRole', 'shownRole', 'roleId']) {
+      expect(contextJson).not.toContain(`"${key}"`);
+    }
 
     // 房间码同样可作为 :id 使用（`/g/:roomCode/log` 深链）。
     const byCode = await fetchLog(p1, roomCode, '?limit=5');
@@ -207,6 +220,10 @@ describe('对局日志接口（§2.18 / D37 / D38）', () => {
     const chats = await fetchLog(st.cookie, gameId, '?kind=chat&limit=200');
     expect(chats.body.entries.every((entry) => entry.kind === 'chat')).toBe(true);
 
+    const action = await fetchLog(st.cookie, gameId, '?kind=action&limit=200');
+    expect(action.body.entries.length).toBeGreaterThan(0);
+    expect(action.body.entries.every((entry) => entry.kind === 'action')).toBe(true);
+
     const all = await fetchLog(st.cookie, gameId, '?limit=200');
     const first = await fetchLog(st.cookie, gameId, '?limit=2');
     expect(first.body.nextCursor).not.toBeNull();
@@ -218,11 +235,127 @@ describe('对局日志接口（§2.18 / D37 / D38）', () => {
     const firstIds = new Set(first.body.entries.map((entry) => entry.id));
     expect(second.body.entries.every((entry) => !firstIds.has(entry.id))).toBe(true);
 
-    // 以第 4 条为游标：更新的 3 条都应计入 newCount。
+    // 以第 4 条为游标：更新的 3 条都应计入 newCount；上限 99。
     const pivot = all.body.entries[3]!;
     const cursor = Buffer.from(`${pivot.ts}:${pivot.id}`).toString('base64');
     const counting = await fetchLog(st.cookie, gameId, `?since=${encodeURIComponent(cursor)}`);
     expect(counting.body.entries).toEqual([]);
     expect(counting.body.newCount).toBe(3);
+  });
+
+  it('稠密源翻页：1000 条聊天 + 3 条事件连翻 3 页无丢重（D43）', async () => {
+    const st = await registerAccount(server.app, 'log_dense');
+    const created = await server.app.inject({
+      method: 'POST',
+      url: '/api/games',
+      headers: { cookie: st.cookie },
+      payload: { nickname: 'ST' },
+    });
+    const { gameId, roomCode } = created.json<{ gameId: string; roomCode: string }>();
+
+    for (const [seat, name] of [
+      [1, 'P1'],
+      [2, 'P2'],
+    ] as const) {
+      const session = await server.app.inject({
+        method: 'POST',
+        url: '/api/session',
+        payload: { nickname: name },
+      });
+      const cookie = cookieOf(session.headers);
+      await server.app.inject({
+        method: 'POST',
+        url: `/api/games/${roomCode}/join`,
+        headers: { cookie },
+        payload: { nickname: name },
+      });
+      await server.app.inject({
+        method: 'POST',
+        url: `/api/games/${gameId}/seat`,
+        headers: { cookie },
+        payload: { seat },
+      });
+    }
+    expect((await command(st.cookie, gameId, 'game.deal')).statusCode).toBe(200);
+    await toDay(st.cookie, gameId);
+    for (let index = 0; index < 3; index += 1) {
+      await command(st.cookie, gameId, 'st.token.add', {
+        seat: 1,
+        token: { kind: 'poisoned', expiresAt: 'dawn' },
+      });
+    }
+
+    // 直接写库造稠密源：时间戳晚于发牌清空点，避免被"等待厅发言"过滤掉。
+    await db.pool.query(
+      `INSERT INTO chats (id, game_id, channel, sender_seat, text, at, system)
+       SELECT $1 || '-dense-' || to_char(i, 'FM0000'), $1, 'public', 1, '密集发言 ' || i,
+              9000000000000 + i, false
+       FROM generate_series(1, 1000) AS i`,
+      [gameId],
+    );
+
+    const pages: string[][] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 3; page += 1) {
+      const query = `?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+      const result = await fetchLog(st.cookie, gameId, query);
+      expect(result.status).toBe(200);
+      expect(result.body.entries).toHaveLength(200);
+      pages.push(result.body.entries.map((entry) => entry.id));
+      cursor = result.body.nextCursor;
+      expect(cursor).not.toBeNull();
+    }
+    const firstThree = pages.flat();
+    expect(new Set(firstThree).size).toBe(600);
+
+    // 走到底：1000 条聊天与 3 条标记事件都恰好出现一次。
+    const all: string[] = [];
+    const texts: string[] = [];
+    cursor = null;
+    for (let guard = 0; guard < 20; guard += 1) {
+      const query = `?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+      const result = await fetchLog(st.cookie, gameId, query);
+      expect(result.status).toBe(200);
+      all.push(...result.body.entries.map((entry) => entry.id));
+      texts.push(...result.body.entries.map((entry) => entry.text));
+      cursor = result.body.nextCursor;
+      if (!cursor) break;
+    }
+    expect(new Set(all).size).toBe(all.length);
+    expect(texts.filter((text) => text.startsWith('密集发言'))).toHaveLength(1000);
+    expect(texts.filter((text) => text.includes('获得「'))).toHaveLength(3);
+  });
+
+  it('D45 迁移只改系统消息里的「耳语」，玩家手打内容不动', async () => {
+    const st = await registerAccount(server.app, 'log_migrate');
+    const created = await server.app.inject({
+      method: 'POST',
+      url: '/api/games',
+      headers: { cookie: st.cookie },
+      payload: { nickname: 'ST' },
+    });
+    const { gameId } = created.json<{ gameId: string }>();
+
+    await db.pool.query(
+      `INSERT INTO chats (id, game_id, channel, sender_seat, text, at, system) VALUES
+         ('mig-1', $1, 'public', NULL, '1 号与 2 号开始耳语', 1, true),
+         ('mig-2', $1, 'public', NULL, '1 号与 2 号的耳语结束', 2, true),
+         ('mig-3', $1, 'public', 1, '我刚才耳语了几句', 3, false)`,
+      [gameId],
+    );
+    const sql = await readFile(
+      new URL('../migrations/0004_whisper_system_text.sql', import.meta.url),
+      'utf8',
+    );
+    await db.pool.query(sql);
+
+    const rows = await db.pool.query<{ text: string }>(
+      `SELECT text FROM chats WHERE id LIKE 'mig-%' ORDER BY id`,
+    );
+    expect(rows.rows.map((row) => row.text)).toEqual([
+      '1 号与 2 号开始私聊',
+      '1 号与 2 号的私聊结束',
+      '我刚才耳语了几句',
+    ]);
   });
 });

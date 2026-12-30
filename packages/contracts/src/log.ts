@@ -6,7 +6,7 @@ import { PhaseSchema } from './domain';
  * 没有独立存储；条目正文只有聊天原文或 `logSummary` 模板摘要，**不携带事件 payload**。
  */
 
-export const LOG_KINDS = ['all', 'chat', 'system', 'mine'] as const;
+export const LOG_KINDS = ['all', 'chat', 'system', 'action', 'mine'] as const;
 export const LogKindSchema = z.enum(LOG_KINDS);
 export type LogKind = z.infer<typeof LogKindSchema>;
 
@@ -48,16 +48,17 @@ export type LogQuery = z.infer<typeof LogQuerySchema>;
 
 /**
  * 日志页的只读上下文：深链 `/g/:roomCode/log` 打开时没有房内快照，
- * 这些字段让页面不必再拉一次完整视图（只含房间码、剧本名、视角与昵称）。
+ * 这些字段让页面不必再拉一次完整视图。**只允许不变字段**（D41-1）：
+ * 禁止 `alive` / `connected` / `role`——历史视图里放"当前态"会被误渲染成历史事实。
  */
 export const LogContextSchema = z.object({
   roomCode: z.string().min(1),
   scriptName: z.string().min(1),
   viewer: z.object({
-    kind: z.enum(['st', 'player', 'spectator']),
+    kind: z.enum(['player', 'storyteller', 'spectator']),
     seat: z.number().int().positive().nullable(),
   }),
-  seats: z.array(z.object({ index: z.number().int().positive(), nickname: z.string().nullable() })),
+  seats: z.array(z.object({ seat: z.number().int().positive(), nickname: z.string() })),
 });
 export type LogContext = z.infer<typeof LogContextSchema>;
 
@@ -65,7 +66,10 @@ export const LogPageSchema = LogContextSchema.extend({
   entries: z.array(LogEntrySchema),
   nextCursor: z.string().nullable(),
   serverNow: z.number().int().nonnegative(),
-  /** 仅带 `since` 的计数请求返回；其余请求不下发该字段。 */
-  newCount: z.number().int().nonnegative().optional(),
+  /**
+   * 轮询用（D41-2）：比 `since` 更新且**对该 viewer 可见**的条目数，上限 99（界面显示 `99+`）。
+   * 只用于计数，不返回内容。
+   */
+  newCount: z.number().int().nonnegative().max(99).optional(),
 });
 export type LogPage = z.infer<typeof LogPageSchema>;

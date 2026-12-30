@@ -9,6 +9,7 @@ import {
   type ChatMessage,
   type GameTruth,
   type GameView,
+  type LogEntry,
   type LogPage,
   type LogQuery,
   type Viewer,
@@ -17,13 +18,19 @@ import {
   apply,
   assertLogSafe,
   buildReview,
-  countLogSince,
+  canReadLog,
+  encodeLogCursor,
+  logContextOf,
+  logSourcePositions,
+  matchesQuery,
   planChannels,
-  createGame,
   project,
-  projectLog,
+  projectChatRow,
+  projectEventRow,
+  sortLogEntries,
+  createGame,
   replayEvents,
-  selectLogPage,
+  type LogContext,
   type ProjectContext,
 } from '@botc/engine';
 import { tbScript, toScriptRules } from '@botc/content';
@@ -438,35 +445,145 @@ export class GameStore {
     const live = (await this.ensure(key)) ?? (await this.ensureByCode(key));
     if (!live) return { ok: false, error: { code: 'GAME_NOT_FOUND', message: '对局不存在' } };
     const viewer = this.viewerFor(live.state, user.userId);
-    const [events, chats] = await Promise.all([
-      this.options.games.loadEvents(live.state.id),
-      this.options.games.loadGameChats(live.state.id),
-    ]);
-    const entries = projectLog(live.state, viewer, { events, chats }, live.script);
-    assertLogSafe(entries, viewer);
-    const serverNow = this.now();
+    // D42：进行中的局只给参与者；结束后对所有登录用户开放公共条目（按旁观 player 视野）。
+    if (!canReadLog(live.state, viewer)) {
+      return {
+        ok: false,
+        error: { code: 'AUTH_FORBIDDEN', message: '只有参与者可以查看进行中的对局日志' },
+      };
+    }
+    const phaseEvents = await this.options.games.loadPhaseEvents(live.state.id);
+    const ctx = logContextOf(live.state, viewer, live.script, phaseEvents);
     const context = {
       roomCode: live.state.roomCode,
       scriptName: live.script.name,
       viewer:
-        viewer.kind === 'player'
-          ? { kind: 'player' as const, seat: viewer.seat }
-          : { kind: viewer.kind, seat: null },
-      seats: live.state.seats.map((seat) => ({ index: seat.index, nickname: seat.nickname })),
+        viewer.kind === 'st'
+          ? { kind: 'storyteller' as const, seat: null }
+          : viewer.kind === 'player'
+            ? { kind: 'player' as const, seat: viewer.seat }
+            : { kind: 'spectator' as const, seat: null },
+      seats: live.state.seats.map((seat) => ({
+        seat: seat.index,
+        nickname: seat.nickname ?? '',
+      })),
     };
+    const serverNow = this.now();
     if (query.since) {
+      const newCount = await this.countLogNewer(ctx, live.state.id, query, query.since);
       return {
         ok: true,
-        page: {
-          ...context,
-          entries: [],
-          nextCursor: null,
-          serverNow,
-          newCount: countLogSince(entries, query, query.since),
-        },
+        page: { ...context, entries: [], nextCursor: null, serverNow, newCount },
       };
     }
-    return { ok: true, page: { ...context, ...selectLogPage(entries, query), serverNow } };
+    const page = await this.collectLog(ctx, live.state.id, query);
+    assertLogSafe(page.entries, viewer);
+    return { ok: true, page: { ...context, ...page, serverNow } };
+  }
+
+  /** 每源单轮最多 `limit + 1`、最多 3 轮，直到填满本页；游标取最终返回的最后一条（D43）。 */
+  private async collectLog(
+    ctx: LogContext,
+    gameId: string,
+    query: LogQuery,
+  ): Promise<{ entries: LogEntry[]; nextCursor: string | null }> {
+    const positions = query.cursor ? logSourcePositions(query.cursor) : null;
+    if (query.cursor && !positions) return { entries: [], nextCursor: null };
+    let eventPos = positions?.events ?? null;
+    let chatPos = positions?.chats ?? null;
+    let eventsDone = false;
+    let chatsDone = false;
+    const collected: LogEntry[] = [];
+    const window = query.limit + 1;
+
+    for (let round = 0; round < 3; round += 1) {
+      if (collected.length > query.limit || (eventsDone && chatsDone)) break;
+      const [events, chats] = await Promise.all([
+        eventsDone
+          ? Promise.resolve([])
+          : this.options.games.loadEventPage(gameId, {
+              position: eventPos,
+              direction: 'older',
+              limit: window,
+            }),
+        chatsDone
+          ? Promise.resolve([])
+          : this.options.games.loadChatPage(gameId, {
+              position: chatPos,
+              direction: 'older',
+              limit: window,
+            }),
+      ]);
+      const batch: LogEntry[] = [];
+      for (const event of events) {
+        const entry = projectEventRow(ctx, event);
+        if (entry) batch.push(entry);
+      }
+      for (const chat of chats) {
+        const entry = projectChatRow(ctx, chat);
+        if (entry) batch.push(entry);
+      }
+      sortLogEntries(batch);
+      for (const entry of batch) {
+        if (collected.length > query.limit) break;
+        if (matchesQuery(entry, query)) collected.push(entry);
+      }
+      const lastEvent = events[events.length - 1];
+      if (lastEvent) eventPos = { at: lastEvent.at, seq: lastEvent.seq };
+      if (events.length < window) eventsDone = true;
+      const lastChat = chats[chats.length - 1];
+      if (lastChat) chatPos = { at: lastChat.at, id: lastChat.id };
+      if (chats.length < window) chatsDone = true;
+    }
+
+    const page = collected.slice(0, query.limit);
+    const more = collected.length > query.limit || !(eventsDone && chatsDone);
+    const nextCursor = page.length > 0 && more ? encodeLogCursor(page[page.length - 1]!) : null;
+    return { entries: page, nextCursor };
+  }
+
+  /** D41-2：只数对该 viewer 可见的条目，上限 99；用于"N 条新记录"，不返回正文。 */
+  private async countLogNewer(
+    ctx: LogContext,
+    gameId: string,
+    query: LogQuery,
+    since: string,
+  ): Promise<number> {
+    const positions = logSourcePositions(since);
+    if (!positions) return 0;
+    let eventPos = positions.events;
+    let chatPos = positions.chats;
+    let count = 0;
+    const window = 100;
+
+    for (let round = 0; round < 3 && count < 99; round += 1) {
+      const [events, chats] = await Promise.all([
+        this.options.games.loadEventPage(gameId, {
+          position: eventPos,
+          direction: 'newer',
+          limit: window,
+        }),
+        this.options.games.loadChatPage(gameId, {
+          position: chatPos,
+          direction: 'newer',
+          limit: window,
+        }),
+      ]);
+      for (const event of events) {
+        const entry = projectEventRow(ctx, event);
+        if (entry && matchesQuery(entry, query)) count += 1;
+      }
+      for (const chat of chats) {
+        const entry = projectChatRow(ctx, chat);
+        if (entry && matchesQuery(entry, query)) count += 1;
+      }
+      const lastEvent = events[events.length - 1];
+      if (lastEvent) eventPos = { at: lastEvent.at, seq: lastEvent.seq };
+      const lastChat = chats[chats.length - 1];
+      if (lastChat) chatPos = { at: lastChat.at, id: lastChat.id };
+      if (events.length < window && chats.length < window) break;
+    }
+    return Math.min(count, 99);
   }
 
   async script(scriptId: string, userId: string | null): Promise<StoredScript | null> {
