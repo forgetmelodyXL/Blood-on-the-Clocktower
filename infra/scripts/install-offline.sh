@@ -10,6 +10,7 @@ set -Eeuo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
 require_cmd docker
+require_cmd curl
 require_cmd sha256sum
 docker_compose_version_ok || die "需要 Docker Compose v2.24+（up --wait / mem_limit）"
 docker info >/dev/null 2>&1 || die "无法访问 docker daemon（检查服务是否启动、用户是否在 docker 组）"

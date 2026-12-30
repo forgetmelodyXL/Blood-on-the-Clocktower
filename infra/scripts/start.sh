@@ -9,6 +9,7 @@ set -Eeuo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
 require_cmd docker
+require_cmd curl
 require_env_file
 docker_compose_version_ok || die "需要 Docker Compose v2.24+"
 [[ -f "${COMPOSE_FILE}" ]] || die "找不到 ${COMPOSE_FILE}"
