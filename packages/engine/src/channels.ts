@@ -5,6 +5,7 @@ import {
   type ChannelPlan,
   type GameTruth,
 } from '@botc/contracts';
+import { activeWhisperFor } from './whisper';
 
 export type ViewerKind = 'player' | 'st' | 'spectator';
 
@@ -55,7 +56,11 @@ export function planChannels(truth: GameTruth, seat: number, viewerKind?: Viewer
     }
     if (phase === 'night') add(group('evil'), false);
   } else if (kind === 'player' && me?.userId) {
-    add({ kind: 'dm', a: { kind: 'st' }, b: { kind: 'seat', index: seat } }, true);
+    // 私聊进行中仍可读与说书人的历史，但不能写：玩家单槽，先退出当前私聊（§17.3、D40）。
+    add(
+      { kind: 'dm', a: { kind: 'st' }, b: { kind: 'seat', index: seat } },
+      activeWhisperFor(truth, seat) === null,
+    );
     if (phase === 'night' && me.alignment === 'evil') add(group('evil'), true);
     const active = truth.whispers
       .filter((w) => w.closedAt === null && (w.a === seat || w.b === seat))

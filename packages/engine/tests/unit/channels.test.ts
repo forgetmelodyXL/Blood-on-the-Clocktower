@@ -1,7 +1,7 @@
 import { PHASES, type GameTruth } from '@botc/contracts';
 import { describe, expect, it } from 'vitest';
 import { planChannels } from '../../src';
-import { lobbyWithPlayers } from '../helpers';
+import { lobbyWithPlayers, viewOf } from '../helpers';
 
 function channelFixture(): GameTruth {
   const state = lobbyWithPlayers(5);
@@ -41,6 +41,69 @@ describe('planChannels', () => {
       result[`${phase}:spectator`] = planChannels(state, 0, 'spectator');
     }
     expect(result).toMatchSnapshot();
+  });
+
+  it('私聊占线不影响公聊可写性（D39）', () => {
+    const state = channelFixture();
+    const publicOf = (plan: ReturnType<typeof planChannels>) =>
+      plan.text.find((item) => item.channel.kind === 'group' && item.channel.id === 'public');
+
+    for (const phase of PHASES) {
+      state.phase = phase;
+      const withWhisper = planChannels(state, 3, 'player');
+      const stWithWhisper = planChannels(state, 0, 'st');
+      const saved = state.whispers;
+      state.whispers = [];
+      const withoutWhisper = planChannels(state, 3, 'player');
+      const stWithoutWhisper = planChannels(state, 0, 'st');
+      state.whispers = saved;
+
+      // 占线只增加定向频道，公共频道的可写性与锁定原因完全一致。
+      expect(publicOf(withWhisper)).toEqual(publicOf(withoutWhisper));
+      expect(publicOf(stWithWhisper)).toEqual(publicOf(stWithoutWhisper));
+      // `canOpenWhisper` 只表达阶段，不表达占线。
+      expect(withWhisper.canOpenWhisper).toBe(withoutWhisper.canOpenWhisper);
+      if (phase === 'day' || phase === 'nomination') expect(withWhisper.canOpenWhisper).toBe(true);
+    }
+  });
+
+  it('私聊进行中与说书人私聊只读，退出后恢复（§17.3）', () => {
+    const state = channelFixture();
+    const dmTo = (plan: ReturnType<typeof planChannels>, seat: number) =>
+      plan.text.find(
+        (item) =>
+          item.channel.kind === 'dm' &&
+          item.channel.a.kind === 'st' &&
+          item.channel.b.kind === 'seat' &&
+          item.channel.b.index === seat,
+      );
+    const publicOf = (plan: ReturnType<typeof planChannels>) =>
+      plan.text.find((item) => item.channel.kind === 'group' && item.channel.id === 'public');
+
+    // 3 号正在与 4 号私聊：DM 频道仍可读（频道保留），但不可写；公聊不受影响。
+    const busy = planChannels(state, 3, 'player');
+    expect(dmTo(busy, 3)?.canWrite).toBe(false);
+    expect(publicOf(busy)?.canWrite).toBe(true);
+    // 未占线的玩家与说书人（多槽）都不受影响。
+    expect(dmTo(planChannels(state, 1, 'player'), 1)?.canWrite).toBe(true);
+    expect(dmTo(planChannels(state, 0, 'st'), 3)?.canWrite).toBe(true);
+
+    state.whispers = state.whispers.filter((whisper) => whisper.id !== 'w-1');
+    expect(dmTo(planChannels(state, 3, 'player'), 3)?.canWrite).toBe(true);
+  });
+
+  it('投影里的公聊频道同样不读取私聊状态（D39）', () => {
+    const state = channelFixture();
+    const publicView = (seat: number) =>
+      viewOf(state, { kind: 'player', seat }).channels.find((item) => item.id === 'public');
+    const before = publicView(3);
+    for (const phase of PHASES) {
+      state.phase = phase;
+      expect(publicView(3)).toEqual(publicView(1));
+    }
+    state.whispers = [];
+    state.phase = 'day';
+    expect(publicView(3)).toEqual(before);
   });
 
   it('全阶段 voice 恒为 null（M7 扩展点）', () => {

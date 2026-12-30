@@ -87,6 +87,7 @@ export const COPY = {
   whisperHidden: '本局耳语关系已隐藏',
   composerDisabled: '当前频道只读',
   composerNight: '夜间公共频道已锁定，可直接与说书人私聊',
+  composerWhisperBusy: (peer: number) => `你正在与 ${peer} 号私聊，先退出才能与说书人私聊`,
   offlineDraft: '未送达：网络恢复后可重试',
   reconnecting: '连接中断，正在重连…',
   connectionRestored: '连接已恢复',

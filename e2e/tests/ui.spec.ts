@@ -59,6 +59,13 @@ async function advanceUntil(page: Page, target: string) {
   await expect(page.getByTestId('phase')).toHaveText(target);
 }
 
+async function startWhisper(from: Page, to: Page, fromSeat: number, toSeat: number) {
+  await from.getByTestId('whisper-open').click();
+  await from.getByTestId('whisper-target').selectOption(String(toSeat));
+  await from.getByTestId('whisper-invite').click();
+  await to.getByTestId(`invite-accept-${fromSeat}`).click();
+}
+
 test('P0 界面：双视角 / 座位角标 / 夜序 / 实时计票 / 频道 / 耳语 / 断线', async ({ browser }) => {
   const st = await openStoryteller(browser, '说书人');
   const roomCode = await createRoom(st.page);
@@ -131,6 +138,12 @@ test('P0 界面：双视角 / 座位角标 / 夜序 / 实时计票 / 频道 / �
   await expect(p1.page.getByTestId('whisper-bar')).toBeVisible();
   await expect(p1.page.getByTestId('chat-messages')).toContainText('开始私聊');
   await expect(p1.page.locator('[data-testid="seat-2"] .flag-whisper')).toBeVisible();
+  // D39：私聊进行中公聊照常可写，输入框不因私聊置灰或加限制提示。
+  await expect(p1.page.getByTestId('chat-input')).toBeEnabled();
+  await expect(p1.page.getByTestId('composer-disabled-reason')).toHaveCount(0);
+  await p1.page.getByTestId('chat-input').fill('私聊中仍可公聊');
+  await p1.page.getByTestId('chat-send').click();
+  await expect(p2page.getByTestId('chat-messages')).toContainText('私聊中仍可公聊');
   await p1.page.getByTestId('whisper-bar').getByRole('button', { name: '结束' }).click();
   await expect(p1.page.getByTestId('whisper-bar')).toHaveCount(0);
 
@@ -222,6 +235,64 @@ test('P0 界面：双视角 / 座位角标 / 夜序 / 实时计票 / 频道 / �
   await expect(p1.page.locator('.rail-right.is-open')).toBeVisible();
 
   for (const context of [st.context, p1.context, p2.context]) {
+    await context.close();
+  }
+});
+
+test('说书人控制台同时展示多路私聊，公聊不被私聊禁用', async ({ browser }) => {
+  const st = await openStoryteller(browser, '说书人');
+  const roomCode = await createRoom(st.page);
+  const p1 = await joinRoom(browser, roomCode, '玩家甲', 1);
+  const p2 = await joinRoom(browser, roomCode, '玩家乙', 2);
+  const p3 = await joinRoom(browser, roomCode, '玩家丙', 3);
+  const p4 = await joinRoom(browser, roomCode, '玩家丁', 4);
+
+  await deal(st.page);
+  // 4 人局可能有夜序步骤，先跳过再推进到白天。
+  for (let i = 0; i < 30; i += 1) {
+    if ((await st.page.getByTestId('night-skip').count()) === 0) break;
+    await st.page.getByTestId('night-skip').click();
+    await st.page.waitForTimeout(100);
+  }
+  await advanceUntil(st.page, '白天');
+
+  for (const [from, to, fromSeat, toSeat] of [
+    [p1.page, p2.page, 1, 2],
+    [p3.page, p4.page, 3, 4],
+  ] as const) {
+    await startWhisper(from, to, fromSeat, toSeat);
+  }
+
+  // 私聊进行中：与说书人私聊仍可读但输入禁用，并给出先退出的原因（§17.3）。
+  await p1.page.getByTestId('channel-dm:st:1').click();
+  await expect(p1.page.getByTestId('chat-input')).toBeDisabled();
+  await expect(p1.page.getByTestId('composer-disabled-reason')).toContainText(
+    '你正在与 2 号私聊，先退出才能与说书人私聊',
+  );
+  await p1.page.getByTestId('channel-public').click();
+  await expect(p1.page.getByTestId('chat-input')).toBeEnabled();
+
+  // 说书人控制台同时展示两路进行中的私聊，并可逐个结束。
+  await expect(st.page.getByTestId('st-whispers')).toContainText('1 号 ↔ 2 号');
+  await expect(st.page.getByTestId('st-whispers')).toContainText('3 号 ↔ 4 号');
+  await st.page.getByTestId('st-whisper-end-1-2').click();
+  await expect(st.page.getByTestId('st-whispers')).not.toContainText('1 号 ↔ 2 号');
+  await expect(st.page.getByTestId('st-whispers')).toContainText('3 号 ↔ 4 号');
+
+  // 退出私聊后「与说书人私聊」立即恢复可写。
+  await p1.page.getByTestId('channel-dm:st:1').click();
+  await expect(p1.page.getByTestId('chat-input')).toBeEnabled();
+  await expect(p1.page.getByTestId('composer-disabled-reason')).toHaveCount(0);
+
+  // D39：身处私聊的玩家仍能正常公聊，输入框不置灰。
+  await p1.page.getByTestId('channel-public').click();
+  await p3.page.getByTestId('channel-public').click();
+  await expect(p3.page.getByTestId('chat-input')).toBeEnabled();
+  await p3.page.getByTestId('chat-input').fill('两路私聊时的公聊');
+  await p3.page.getByTestId('chat-send').click();
+  await expect(p1.page.getByTestId('chat-messages')).toContainText('两路私聊时的公聊');
+
+  for (const context of [st.context, p1.context, p2.context, p3.context, p4.context]) {
     await context.close();
   }
 });

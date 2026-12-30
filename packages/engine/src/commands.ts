@@ -26,7 +26,6 @@ import {
   WHISPER_INVITE_TTL_MS,
   activeWhisperFor,
   closeWhispers,
-  pendingInviteFor,
   pushSystemChat,
   sweepWhispers,
   whisperVisibility,
@@ -644,12 +643,11 @@ function inviteWhisper(
   if (!target?.userId || target.index === me.index) {
     return fail('WHISPER_UNAVAILABLE', '对方暂时无法接受耳语');
   }
-  // 占线 / 已有邀请 / 被拒冷却 统一为同一错误码，隐藏模式下不可区分。
-  if (activeWhisperFor(state, me.index) || pendingInviteFor(state, me.index)) {
-    return fail('WHISPER_UNAVAILABLE', '对方暂时无法接受耳语');
-  }
-  if (activeWhisperFor(state, target.index) || pendingInviteFor(state, target.index)) {
-    return fail('WHISPER_UNAVAILABLE', '对方暂时无法接受耳语');
+  // D40：发起方自己占线直接拒绝；对方占线不预判，邀请照常送达，接受时再判定。
+  const active = activeWhisperFor(state, me.index);
+  if (active) {
+    const peer = active.a === me.index ? active.b : active.a;
+    return fail('WHISPER_SELF_BUSY', `你正在与 ${peer} 号私聊，先退出才能发起新的私聊`);
   }
   if (
     state.whisperCooldowns.some(
@@ -663,6 +661,8 @@ function inviteWhisper(
     return fail('WHISPER_RATE_LIMITED', '发起耳语过于频繁');
   }
 
+  // 待处理邀请每座位最多 1 条：新邀请覆盖收件人此前收到的邀请（D40）。
+  state.whisperInvites = state.whisperInvites.filter((item) => item.toSeat !== target.index);
   const invite = {
     id: ctx.ids(),
     fromSeat: me.index,
@@ -693,18 +693,26 @@ function acceptWhisper(
   if (!invite || invite.toSeat !== me.index) {
     return fail('WHISPER_UNAVAILABLE', '邀请已失效');
   }
-  if (activeWhisperFor(state, invite.fromSeat) || activeWhisperFor(state, invite.toSeat)) {
-    state.whisperInvites = state.whisperInvites.filter((item) => item.id !== invite.id);
-    return fail('WHISPER_UNAVAILABLE', '对方暂时无法接受耳语');
+  // D40：接受时任一方占线都返回 PEER_BUSY；hidden 下与"被拒/离线"合并为 UNAVAILABLE。
+  const selfBusy = activeWhisperFor(state, me.index);
+  const inviterBusy = activeWhisperFor(state, invite.fromSeat);
+  if (selfBusy || inviterBusy) {
+    if (state.settings.whisperVisibility === 'hidden') {
+      return fail('WHISPER_UNAVAILABLE', '暂时无法接通');
+    }
+    return fail(
+      'WHISPER_PEER_BUSY',
+      selfBusy ? '你正在另一个私聊中，先退出当前私聊再接受' : '对方正在另一个私聊中，请稍后再试',
+    );
   }
 
+  // 只清掉这一对之间的邀请：邀请方其它待回应邀请保留，接受时会按占线拒绝（D40）。
   state.whisperInvites = state.whisperInvites.filter(
     (item) =>
-      item.id !== invite.id &&
-      item.fromSeat !== invite.fromSeat &&
-      item.toSeat !== invite.toSeat &&
-      item.fromSeat !== invite.toSeat &&
-      item.toSeat !== invite.fromSeat,
+      !(
+        (item.fromSeat === invite.fromSeat && item.toSeat === invite.toSeat) ||
+        (item.fromSeat === invite.toSeat && item.toSeat === invite.fromSeat)
+      ),
   );
   const whisper = {
     id: ctx.ids(),

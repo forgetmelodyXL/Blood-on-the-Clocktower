@@ -30,6 +30,8 @@ exports[`视图契约基线（§2.5.1） > 三类收件人的键集合基线（�
     ".channels[2].kind",
     ".channels[2].label",
     ".channels[2].label",
+    ".channels[2].lockedReason",
+    ".channels[2].lockedReason",
     ".channels[3].canWrite",
     ".channels[3].canWrite",
     ".channels[3].id",

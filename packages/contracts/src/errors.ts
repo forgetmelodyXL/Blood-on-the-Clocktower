@@ -2,7 +2,7 @@
  * 统一错误码（§2.6）。所有命令 ack 与 HTTP 错误共用这一份枚举，前端按 code 映射文案，
  * `message` 只作兜底。任何会暴露"阶段/权限/设置状态"的差异都必须收敛到同一个码，
  * 尤其是 `SETTINGS_LOCKED`（D19：非房主 / 阶段不对 / 已锁定共用）与 `WHISPER_UNAVAILABLE`
- * （D19：hidden 模式下"占线""被拒""离线"同码）。
+ * （D40：hidden 模式下 `PEER_BUSY` / 被拒 / 离线同码，`SELF_BUSY` 仍保留独立码）。
  */
 export const ERROR_CODES = [
   'AUTH_REQUIRED',
@@ -19,6 +19,9 @@ export const ERROR_CODES = [
   'ROLE_NOT_DEALT',
   'NOMINATION_NOT_ALLOWED',
   'VOTE_NOT_ALLOWED',
+  // D40：发起方自己占线保留独立码（不泄漏他人信息），接受时任一方的占线统一为 PEER_BUSY。
+  'WHISPER_SELF_BUSY',
+  'WHISPER_PEER_BUSY',
   'WHISPER_UNAVAILABLE',
   'WHISPER_COOLDOWN',
   'WHISPER_RATE_LIMITED',
@@ -65,6 +68,8 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   ROLE_NOT_DEALT: 409,
   NOMINATION_NOT_ALLOWED: 409,
   VOTE_NOT_ALLOWED: 409,
+  WHISPER_SELF_BUSY: 409,
+  WHISPER_PEER_BUSY: 409,
   WHISPER_UNAVAILABLE: 409,
   WHISPER_COOLDOWN: 409,
   WHISPER_RATE_LIMITED: 429,

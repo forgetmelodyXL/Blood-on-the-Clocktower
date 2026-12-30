@@ -66,6 +66,26 @@ describe('聊天频道与可见性', () => {
     expect(act(night, 'st', 'chat.send', { channel: 'public', text: '旁白' }).ok).toBe(true);
   });
 
+  it('私聊进行中：与说书人私聊只读，公聊仍可写（§17.3）', () => {
+    const day = toDay();
+    day.whispers = [{ id: 'w-busy', a: 1, b: 2, startedAt: 100, closedAt: null, closedBy: null }];
+    expect(act(day, 'p1', 'chat.send', { channel: 'dm:st:1', text: '私聊中' })).toMatchObject({
+      ok: false,
+      error: { code: 'CHANNEL_CLOSED' },
+    });
+    expect(act(day, 'p1', 'chat.send', { channel: 'public', text: '公聊不受影响' }).ok).toBe(true);
+
+    const view = viewOf(day, { kind: 'player', seat: 1 });
+    expect(view.channels.find((channel) => channel.id === 'dm:st:1')).toMatchObject({
+      canWrite: false,
+      lockedReason: 'whisper',
+    });
+    expect(view.channels.find((channel) => channel.id === 'public')?.canWrite).toBe(true);
+
+    day.whispers = [];
+    expect(act(day, 'p1', 'chat.send', { channel: 'dm:st:1', text: '退出后' }).ok).toBe(true);
+  });
+
   it('死亡不改变频道权限（死者不被踢出）', () => {
     const day = toDay();
     day.seats[0]!.alive = false;
