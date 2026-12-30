@@ -121,7 +121,7 @@ else
   SRC=""
 fi
 
-cleanup_src() { [[ -n "${DL_DIR:-}" ]] && rm -rf "${DL_DIR}"; }
+cleanup_src() { [[ -n "${DL_DIR:-}" ]] && rm -rf "${DL_DIR}"; return 0; }
 trap cleanup_src EXIT
 
 if [[ -n "${FROM_GITHUB}" ]]; then
@@ -195,3 +195,4 @@ cat <<EOF
   4) 打开 https://<域名>/setup，用上面打印的一次性 token 初始化数据库与首个管理员
   5) 完成后确认：curl -fsS http://127.0.0.1:8080/healthz
 EOF
+exit 0
