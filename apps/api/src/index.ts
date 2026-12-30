@@ -5,12 +5,14 @@ import { buildServer } from './server';
 
 await loadEnvFile();
 const port = Number(process.env.PORT ?? 3000);
+/** 原生部署（systemd）用 `HOST=127.0.0.1` 只绑 loopback；容器内留空仍是 0.0.0.0。 */
+const host = process.env.HOST ?? '0.0.0.0';
 const pool = createPool();
 
 try {
   await runMigrations(pool);
   const { app } = await buildServer({ pool });
-  await app.listen({ port, host: '0.0.0.0' });
+  await app.listen({ port, host });
   // 自查用：把真正生效的开关打出来，避免「勾选框灰着却不知道原因」。
   const testBots = process.env.ENABLE_TEST_BOTS === 'true';
   console.log(

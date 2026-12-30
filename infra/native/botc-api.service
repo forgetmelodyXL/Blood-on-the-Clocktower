@@ -1,0 +1,67 @@
+[Unit]
+Description=Blood on the Clocktower API (native, loopback only)
+Documentation=file:///opt/botc/infra/native/README.md
+After=network-online.target
+Wants=network-online.target
+# 数据库在 1Panel 的容器里，随面板/容器启动；这里不声明依赖，失败由 Restart=always + /healthz 兜底
+# 关掉启动频率限制，避免数据库短暂不可用后 systemd 放弃拉起
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=botc
+Group=botc
+WorkingDirectory=/opt/botc/apps/api
+EnvironmentFile=/opt/botc/.env
+# .env 中的同名键会覆盖这里的默认值
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8080
+# 约 1.1GB 可用内存：堆上限 448MB，配合 MemoryMax=768M 给 GC 留余量
+Environment=NODE_OPTIONS=--max-old-space-size=448
+ExecStart=/usr/local/bin/node /opt/botc/apps/api/dist/index.js
+
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+KillSignal=SIGTERM
+KillMode=mixed
+
+# ---- 资源上限（cgroup v2）----
+MemoryHigh=512M
+MemoryMax=768M
+CPUQuota=150%
+TasksMax=256
+LimitNOFILE=8192
+UMask=0077
+
+# ---- 最小权限 ----
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# 注意：不要加 MemoryDenyWriteExecute=true，V8 JIT 需要可写可执行内存
+
+# ---- 日志：走 journald，由 journald 轮转（见 README §7）----
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=botc-api
+
+[Install]
+WantedBy=multi-user.target
