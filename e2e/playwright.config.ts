@@ -22,6 +22,11 @@ export default defineConfig({
         url: baseURL,
         reuseExistingServer: !process.env.CI,
         timeout: 180_000,
+        env: {
+          // 测试用例会创建多个账号；生产默认 5 次/小时/IP 只对真实部署生效。
+          AUTH_REGISTER_RATE_LIMIT: process.env.AUTH_REGISTER_RATE_LIMIT ?? '50',
+          ENABLE_TEST_BOTS: process.env.ENABLE_TEST_BOTS ?? 'true',
+        },
       },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
 });

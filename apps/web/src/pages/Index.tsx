@@ -7,10 +7,11 @@ import { textOf } from '../lib/errorCodes';
 
 interface Props {
   onEnter: (gameId: string, view: GameView) => void;
+  onNavigate: (path: string) => void;
 }
 
 /** 入口页容器：账号、剧本库、导入、建房/加入（访客优先）。 */
-export function Index({ onEnter }: Props) {
+export function Index({ onEnter, onNavigate }: Props) {
   const [me, setMe] = useState<api.AuthUser | null>(null);
   const [config, setConfig] = useState<api.AppConfig | null>(null);
   const [nickname, setNickname] = useState(() => localStorage.getItem('botc.nickname') ?? '');
@@ -26,7 +27,6 @@ export function Index({ onEnter }: Props) {
   const [importNote, setImportNote] = useState<string | null>(null);
   const [shareImport, setShareImport] = useState(false);
   const [brokenIcons, setBrokenIcons] = useState(0);
-  const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -44,6 +44,11 @@ export function Index({ onEnter }: Props) {
       if (!result.config.testBots) setTestRoom(false);
     });
   }, [refreshAuth]);
+
+  useEffect(() => {
+    // 账号昵称是服务端事实：进入大厅时以它为准，避免沿用本机缓存的旧游客昵称。
+    if (me?.kind === 'account') setNickname(me.nickname);
+  }, [me]);
 
   const refreshScripts = useCallback(async () => {
     const result = await api.getScripts();
@@ -85,61 +90,18 @@ export function Index({ onEnter }: Props) {
     }
   };
 
-  const auth = async (
-    mode: 'login' | 'register' | 'recover',
-    username: string,
-    password: string,
-    code: string,
-  ): Promise<{ ok: boolean; message?: string }> => {
-    setBusy(true);
-    setRecoveryCode(null);
-    try {
-      if (mode === 'recover') {
-        const result = await api.recover(username, code, password);
-        if (!result.ok) return { ok: false, message: textOf(result.error) };
-        setRecoveryCode(result.recoveryCode);
-        return { ok: true };
-      }
-      const result =
-        mode === 'register'
-          ? await api.register(username, password, nickname.trim() || undefined)
-          : await api.login(username, password);
-      if (!result.ok) return { ok: false, message: textOf(result.error) };
-      setMe(result.user);
-      const issued = (result as { recoveryCode?: string }).recoveryCode;
-      if (issued) setRecoveryCode(issued);
-      return { ok: true };
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const upgrade = async (username: string, password: string) => {
-    setBusy(true);
-    try {
-      const result = await api.upgrade(username, password);
-      if (!result.ok) return { ok: false, message: textOf(result.error) };
-      setMe(result.user);
-      setRecoveryCode(result.recoveryCode);
-      return { ok: true };
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const logout = () =>
-    void run(async () => {
-      await api.logout();
-      setMe((current) => (current ? { ...current, kind: 'guest', username: null } : current));
-      return { ok: true as const };
-    });
-
   const remember = (name: string) => {
     localStorage.setItem('botc.nickname', name);
     setMe((current) =>
       current && current.kind !== 'guest'
         ? { ...current, nickname: name }
-        : { userId: current?.userId ?? '', nickname: name, kind: 'guest', username: null },
+        : (current ?? {
+            userId: '',
+            nickname: name,
+            kind: 'guest',
+            email: null,
+            emailVerified: false,
+          }),
     );
   };
 
@@ -220,7 +182,6 @@ export function Index({ onEnter }: Props) {
     <EntryCard
       me={me}
       config={config}
-      recoveryCode={recoveryCode}
       nickname={nickname}
       roomInput={roomInput}
       testRoom={testRoom}
@@ -237,9 +198,7 @@ export function Index({ onEnter }: Props) {
       onNickname={setNickname}
       onRoomInput={setRoomInput}
       onTestRoom={setTestRoom}
-      onAuth={auth}
-      onUpgrade={upgrade}
-      onLogout={logout}
+      onNavigate={onNavigate}
       onSelectScript={setSelectedScriptId}
       onShareScript={share}
       onImportText={setImportText}

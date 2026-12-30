@@ -116,11 +116,3 @@ export function validatePassword(password: string): EngineError | null {
   }
   return null;
 }
-
-/** 用户名规则：3–20 位字母数字下划线，注册后不可改（防冒充说书人）。 */
-export function validateUsername(username: string): EngineError | null {
-  if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) {
-    return { code: 'INVALID_COMMAND', message: '登录名需 3–20 位字母、数字或下划线' };
-  }
-  return null;
-}

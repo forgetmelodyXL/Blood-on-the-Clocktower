@@ -11,6 +11,7 @@
     "db:migrate": "tsx src/migrate.ts",
     "test": "vitest run",
     "reset-password": "node dist/cli/reset-password.js",
+    "accounts:finalize": "tsx src/cli/finalize-accounts.ts",
     "test:auth": "vitest run tests/auth.test.ts"
   },
   "dependencies": {

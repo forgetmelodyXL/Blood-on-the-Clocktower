@@ -7,8 +7,12 @@ export type AuthEventKind =
   | 'login_failed'
   | 'logout'
   | 'logout_all'
+  | 'logout_others'
   | 'recover'
   | 'locked'
+  | 'bind_email'
+  | 'nickname_change'
+  | 'password_change'
   | 'cli_reset';
 
 /**

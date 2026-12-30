@@ -7,6 +7,8 @@ export interface WindowRule {
 
 export const LOGIN_IP_RULE: WindowRule = { limit: 20, windowMs: 10 * 60 * 1000 };
 export const REGISTER_IP_RULE: WindowRule = { limit: 5, windowMs: 60 * 60 * 1000 };
+/** 改昵称（§2.15.13）：同一账号 10 分钟最多 3 次，挡"抢注—改名—再抢注"。 */
+export const NICKNAME_RENAME_RULE: WindowRule = { limit: 3, windowMs: 10 * 60 * 1000 };
 export const ACCOUNT_FAILURE_LIMIT = 5;
 export const ACCOUNT_LOCK_MS = 15 * 60 * 1000;
 
