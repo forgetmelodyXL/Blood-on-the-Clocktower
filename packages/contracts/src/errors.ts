@@ -39,6 +39,13 @@ export const ERROR_CODES = [
   // 测试机器人（§2.16.2）。
   'BOTS_DISABLED',
   'NOT_TEST_GAME',
+  // 大厅与房间准入（§2.17）：密码两码分明，房间存在性不做混淆。
+  'ROOM_NOT_FOUND',
+  'ROOM_PASSWORD_REQUIRED',
+  'ROOM_PASSWORD_INVALID',
+  'ROOM_IN_PROGRESS',
+  'ROOM_FULL',
+  'MAX_PLAYERS_BELOW_SEATED',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -74,6 +81,12 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   UNKNOWN_FIELD: 400,
   BOTS_DISABLED: 403,
   NOT_TEST_GAME: 409,
+  ROOM_NOT_FOUND: 404,
+  ROOM_PASSWORD_REQUIRED: 403,
+  ROOM_PASSWORD_INVALID: 403,
+  ROOM_IN_PROGRESS: 409,
+  ROOM_FULL: 409,
+  MAX_PLAYERS_BELOW_SEATED: 409,
 };
 
 export interface EngineError {

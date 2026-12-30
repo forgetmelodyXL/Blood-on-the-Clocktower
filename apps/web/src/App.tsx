@@ -7,6 +7,7 @@ import { Toast } from './components/ui/Toast';
 import type { ConnectionStatus } from './components/shell/TopBar';
 import { textOf } from './lib/errorCodes';
 import { Index } from './pages/Index';
+import { Hall } from './pages/Hall';
 import { Log } from './pages/Log';
 import { Room } from './pages/Room';
 import { SiteFooter } from './components/shell/SiteFooter';
@@ -18,7 +19,7 @@ const Register = lazy(() =>
 );
 const Me = lazy(() => import('./pages/Me').then((module) => ({ default: module.Me })));
 
-type AccountPage = 'login' | 'register' | 'me' | null;
+type Page = 'hall' | 'login' | 'register' | 'me' | null;
 
 /** `/g/:roomCode/log`：日志页的唯一深链入口（房内顶栏 pushState 进入）。 */
 function logRoomOf(pathname: string): string | null {
@@ -26,8 +27,9 @@ function logRoomOf(pathname: string): string | null {
   return match ? match[1]!.toUpperCase() : null;
 }
 
-function accountPageOf(pathname: string): AccountPage {
+function pageOf(pathname: string): Page {
   const path = pathname.replace(/\/+$/, '') || '/';
+  if (path === '/hall') return 'hall';
   if (path === '/login') return 'login';
   if (path === '/register') return 'register';
   if (path === '/me') return 'me';
@@ -45,7 +47,7 @@ export default function App() {
   const [retryCount, setRetryCount] = useState(0);
   const [nextRetryAt, setNextRetryAt] = useState<number | null>(null);
   const [logRoom, setLogRoom] = useState<string | null>(() => logRoomOf(location.pathname));
-  const [page, setPage] = useState<AccountPage>(() => accountPageOf(location.pathname));
+  const [page, setPage] = useState<Page>(() => pageOf(location.pathname));
   const viewRef = useRef<GameView | null>(null);
   const offsetRef = useRef<number | null>(null);
   const socketRef = useRef<Socket | null>(null);
@@ -223,7 +225,26 @@ export default function App() {
     })();
   };
 
+  /** 设置/清除房间口令：成功后拉一次权威快照（`room.hasPassword` 随之更新）。 */
+  const changeRoomPassword = useCallback(
+    async (password: string | null) => {
+      if (!gameId) return { ok: false as const, code: 'GAME_NOT_FOUND' };
+      const result = await api.setRoomPassword(gameId, password);
+      if (!result.ok) {
+        setMessage(textOf(result.error));
+        return { ok: false as const, code: result.error.code };
+      }
+      const snapshot = await api.getView(gameId);
+      if (snapshot.ok) applyView(snapshot.view);
+      return { ok: true as const };
+    },
+    [gameId, applyView],
+  );
+
   const enter = (id: string, next: GameView) => {
+    // 从大厅/入口进入房间时必须退出页面态，否则 Hall 仍会按 page==='hall' 渲染。
+    setPage(null);
+    setLogRoom(null);
     setLiveMessages([]);
     setGameId(id);
     applyView(next);
@@ -242,13 +263,13 @@ export default function App() {
   /** 账号三页只改 pathname，不整页刷新；房间/日志深链继续由既有状态处理。 */
   const navigate = useCallback((path: string) => {
     history.pushState(null, '', path);
-    setPage(accountPageOf(location.pathname));
+    setPage(pageOf(location.pathname));
     setLogRoom(logRoomOf(location.pathname));
   }, []);
 
   useEffect(() => {
     const onPop = () => {
-      setPage(accountPageOf(location.pathname));
+      setPage(pageOf(location.pathname));
       setLogRoom(logRoomOf(location.pathname));
     };
     window.addEventListener('popstate', onPop);
@@ -274,7 +295,9 @@ export default function App() {
   return (
     <div className={`app-root ${page ? 'is-page' : view || logRoom ? 'is-room' : 'is-page'}`}>
       <div className="app-content">
-        {page ? (
+        {page === 'hall' ? (
+          <Hall onEnter={enter} onNavigate={navigate} />
+        ) : page ? (
           <Suspense fallback={<p className="panel-hint">正在加载账号页面…</p>}>
             {page === 'login' ? (
               <Login onNavigate={navigate} />
@@ -304,6 +327,7 @@ export default function App() {
             onSend={sendChat}
             onExport={(reveal) => void exportReview(reveal)}
             onSwitchScript={switchScript}
+            onSetPassword={changeRoomPassword}
             onOpenLog={openLog}
           />
         ) : (

@@ -55,6 +55,16 @@ export function EntryCard(props: Props) {
           <Badge tone="info">玩家通讯优先</Badge>
           <Badge tone="neutral">5–15 人</Badge>
         </div>
+        <div className="row-gap">
+          <button
+            type="button"
+            className="btn"
+            data-testid="open-hall"
+            onClick={() => props.onNavigate('/hall')}
+          >
+            浏览游戏大厅
+          </button>
+        </div>
       </header>
 
       <div className="entry-grid">

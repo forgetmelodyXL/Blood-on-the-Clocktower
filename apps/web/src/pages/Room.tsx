@@ -30,6 +30,7 @@ interface Props {
   onSend: (channel: string, text: string) => Promise<{ ok: boolean; code?: string }>;
   onExport: (reveal: boolean) => void;
   onSwitchScript: (id: string) => void;
+  onSetPassword: (password: string | null) => Promise<{ ok: boolean; code?: string }>;
   onOpenLog: () => void;
 }
 
@@ -49,6 +50,7 @@ export function Room({
   onSend,
   onExport,
   onSwitchScript,
+  onSetPassword,
   onOpenLog,
 }: Props) {
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -96,6 +98,7 @@ export function Room({
         onClose={() => setSettingsOpen(false)}
         onCommand={onCommand}
         onSwitchScript={onSwitchScript}
+        onSetPassword={onSetPassword}
         onLeave={onLeave}
       />
     </>

@@ -234,6 +234,71 @@ export function joinGame(code: string, nickname: string) {
   );
 }
 
+/** 大厅卡片（§2.17.1）：只有聚合信息，不含任何身份或名单。 */
+export interface RoomSummary {
+  id: string;
+  roomCode: string;
+  status: 'waiting' | 'playing' | 'ended';
+  scriptName: string;
+  scriptIsCustom: boolean;
+  stNickname: string;
+  seated: number;
+  maxPlayers: number;
+  hasPassword: boolean;
+  /** 公开设置：卡片据此区分旁观视野（设计 §15.2）。 */
+  spectatorVision: 'player' | 'storyteller';
+  day: number;
+  createdAt: number;
+}
+
+/** 房间详情：公开设置 + 卡片信息，不含玩家名单与口令哈希（设计 §15.9）。 */
+export interface PublicSettings {
+  maxPlayers: number;
+  spectatorVision: 'player' | 'storyteller';
+  whisperVisibility: 'public' | 'hidden';
+  playerWhisperEnabled: boolean;
+  hasPassword: boolean;
+}
+
+export interface RoomDetail extends RoomSummary {
+  settings: PublicSettings;
+}
+
+export function listRooms(
+  query: { status?: 'waiting' | 'playing' | 'ended' | 'all'; limit?: number } = {},
+) {
+  const params = new URLSearchParams();
+  if (query.status) params.set('status', query.status);
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  const search = params.toString();
+  return request<{ rooms: RoomSummary[]; nextCursor: string | null; serverNow: number }>(
+    `/api/rooms${search ? `?${search}` : ''}`,
+  );
+}
+
+export function getRoom(roomId: string) {
+  return request<{ room: RoomDetail }>(`/api/rooms/${encodeURIComponent(roomId)}`);
+}
+
+/** 加入房间：`as=seat` 由服务端选最低空位；`as=spectator` 只旁观。 */
+export function joinRoom(
+  roomId: string,
+  options: { as: 'seat' | 'spectator'; nickname?: string; password?: string },
+) {
+  return request<{ gameId: string; roomCode: string; alreadySeated?: boolean; view: GameView }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/join`,
+    { method: 'POST', body: JSON.stringify(options) },
+  );
+}
+
+/** 设置/清除房间口令（说书人 + 大厅）：口令只上行，不回读。 */
+export function setRoomPassword(roomId: string, password: string | null) {
+  return request<{ hasPassword: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/password`, {
+    method: 'POST',
+    body: JSON.stringify({ password }),
+  });
+}
+
 export function takeSeat(gameId: string, seat: number) {
   return request<{ seq: number; view: GameView }>(`/api/games/${gameId}/seat`, {
     method: 'POST',

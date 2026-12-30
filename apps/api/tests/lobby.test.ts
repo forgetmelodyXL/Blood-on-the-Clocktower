@@ -1,0 +1,349 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import type { GameSettings } from '@botc/contracts';
+import { buildServer, type BuiltServer } from '../src/server';
+import { startTestDatabase, type TestDatabase } from './helpers/database';
+import { cookieOf, registerAccount, type TestAccount } from './helpers/auth';
+
+let db: TestDatabase;
+let server: BuiltServer;
+/** 同一 IP 的注册限频是 5 次/小时：整个文件共用一个说书人账号。 */
+let st: TestAccount;
+
+beforeAll(async () => {
+  db = await startTestDatabase(55451);
+  server = await buildServer({ pool: db.pool });
+  await server.app.ready();
+  st = await registerAccount(server.app, 'hall_st');
+});
+
+afterAll(async () => {
+  await server?.app.close();
+  await db?.stop();
+});
+
+async function guest(app: FastifyInstance, nickname: string): Promise<string> {
+  const response = await app.inject({ method: 'POST', url: '/api/session', payload: { nickname } });
+  return cookieOf(response.headers);
+}
+
+async function createRoom(
+  app: FastifyInstance,
+  st: TestAccount,
+  settings?: Partial<GameSettings>,
+  options: { isTest?: boolean } = {},
+): Promise<{ gameId: string; roomCode: string }> {
+  const response = await app.inject({
+    method: 'POST',
+    url: '/api/games',
+    headers: { cookie: st.cookie },
+    payload: { nickname: st.nickname, settings, isTest: options.isTest },
+  });
+  expect(response.statusCode).toBe(200);
+  return response.json<{ gameId: string; roomCode: string }>();
+}
+
+async function command(
+  app: FastifyInstance,
+  cookie: string,
+  gameId: string,
+  type: string,
+  payload: unknown = {},
+) {
+  return app.inject({
+    method: 'POST',
+    url: `/api/games/${gameId}/commands`,
+    headers: { cookie },
+    payload: { id: randomUUID(), type, payload },
+  });
+}
+
+async function join(
+  app: FastifyInstance,
+  roomId: string,
+  options: { nickname?: string; password?: string; as?: 'seat' | 'spectator' },
+  cookie?: string,
+  remoteAddress?: string,
+) {
+  return app.inject({
+    method: 'POST',
+    url: `/api/rooms/${roomId}/join`,
+    headers: cookie ? { cookie } : {},
+    payload: { as: 'seat', ...options },
+    ...(remoteAddress ? { remoteAddress } : {}),
+  });
+}
+
+function errorCode(response: { json: <T>() => T }): string {
+  return response.json<{ error: { code: string } }>().error.code;
+}
+
+function settingsOf(state: GameSettings, patch: Partial<GameSettings>): GameSettings {
+  return { ...state, ...patch };
+}
+
+describe('大厅目录（§2.17.1）', () => {
+  it('默认只列等待中/游戏中，status=all 才含已结束，且密码哈希不出现在响应里', async () => {
+    const active = await createRoom(server.app, st);
+    const finished = await createRoom(server.app, st);
+    await command(server.app, st.cookie, finished.gameId, 'game.end');
+
+    const listed = await server.app.inject({ method: 'GET', url: '/api/rooms?limit=50' });
+    const body = listed.json<{
+      rooms: Array<{ id: string; status: string; hasPassword: boolean }>;
+    }>();
+    expect(body.rooms.some((room) => room.id === active.gameId)).toBe(true);
+    expect(body.rooms.some((room) => room.id === finished.gameId)).toBe(false);
+
+    const all = await server.app.inject({ method: 'GET', url: '/api/rooms?status=all&limit=50' });
+    const allBody = all.json<{ rooms: Array<{ id: string; status: string }> }>();
+    expect(allBody.rooms.find((room) => room.id === finished.gameId)?.status).toBe('ended');
+
+    // 详情/列表都不下发哈希或明文。
+    const password = '1234';
+    await server.app.inject({
+      method: 'POST',
+      url: `/api/rooms/${active.gameId}/password`,
+      headers: { cookie: st.cookie },
+      payload: { password },
+    });
+    const detail = await server.app.inject({ method: 'GET', url: `/api/rooms/${active.gameId}` });
+    expect(detail.statusCode).toBe(200);
+    const detailBody = detail.json<{ room: { hasPassword: boolean; settings: unknown } }>();
+    expect(detailBody.room.hasPassword).toBe(true);
+    expect(detail.body).not.toContain('passwordHash');
+    expect(detail.body).not.toContain('password_hash');
+    expect(JSON.stringify(detailBody.room.settings)).not.toContain('password');
+
+    // password=without 过滤掉有口令的房。
+    const without = await server.app.inject({
+      method: 'GET',
+      url: '/api/rooms?password=without&limit=50',
+    });
+    expect(
+      without
+        .json<{ rooms: Array<{ id: string }> }>()
+        .rooms.some((room) => room.id === active.gameId),
+    ).toBe(false);
+  });
+
+  it('分页游标无重复无遗漏', async () => {
+    for (let i = 0; i < 3; i += 1) await createRoom(server.app, st);
+    const first = await server.app.inject({ method: 'GET', url: '/api/rooms?limit=1' });
+    const firstBody = first.json<{ rooms: Array<{ id: string }>; nextCursor: string | null }>();
+    expect(firstBody.rooms).toHaveLength(1);
+    expect(firstBody.nextCursor).toBeTruthy();
+    const second = await server.app.inject({
+      method: 'GET',
+      url: `/api/rooms?limit=50&cursor=${encodeURIComponent(firstBody.nextCursor!)}`,
+    });
+    const secondBody = second.json<{ rooms: Array<{ id: string }> }>();
+    expect(secondBody.rooms.some((room) => room.id === firstBody.rooms[0]!.id)).toBe(false);
+  });
+});
+
+describe('房间准入与口令（§2.17.3-2.17.5）', () => {
+  it('无密码/密码缺失/密码错误/密码正确/房间不存在', async () => {
+    const room = await createRoom(server.app, st);
+    await server.app.inject({
+      method: 'POST',
+      url: `/api/rooms/${room.gameId}/password`,
+      headers: { cookie: st.cookie },
+      payload: { password: '1234' },
+    });
+
+    const missing = await join(server.app, room.gameId, { nickname: 'A' });
+    expect(missing.statusCode).toBe(403);
+    expect(errorCode(missing)).toBe('ROOM_PASSWORD_REQUIRED');
+
+    const wrong = await join(server.app, room.gameId, { nickname: 'A', password: '0000' });
+    expect(wrong.statusCode).toBe(403);
+    expect(errorCode(wrong)).toBe('ROOM_PASSWORD_INVALID');
+
+    const right = await join(server.app, room.gameId, { nickname: 'A', password: '1234' });
+    expect(right.statusCode).toBe(200);
+    expect(right.json<{ view: { room: { hasPassword: boolean } } }>().view.room.hasPassword).toBe(
+      true,
+    );
+
+    const ghost = await join(server.app, 'no-such-room', { nickname: 'A' });
+    expect(ghost.statusCode).toBe(404);
+    expect(errorCode(ghost)).toBe('ROOM_NOT_FOUND');
+  });
+
+  it('错误口令按 (ip, 房间) 限频，但不锁房：换 IP 正确口令仍可进', async () => {
+    const room = await createRoom(server.app, st);
+    await server.app.inject({
+      method: 'POST',
+      url: `/api/rooms/${room.gameId}/password`,
+      headers: { cookie: st.cookie },
+      payload: { password: 'abcd' },
+    });
+
+    for (let i = 0; i < 10; i += 1) {
+      const attempt = await join(
+        server.app,
+        room.gameId,
+        { nickname: `bad${i}`, password: 'zzzz' },
+        undefined,
+        '10.9.9.9',
+      );
+      expect(errorCode(attempt)).toBe('ROOM_PASSWORD_INVALID');
+    }
+    const blocked = await join(
+      server.app,
+      room.gameId,
+      { nickname: 'bad10', password: 'abcd' },
+      undefined,
+      '10.9.9.9',
+    );
+    expect(blocked.statusCode).toBe(429);
+    expect(errorCode(blocked)).toBe('RATE_LIMITED');
+
+    // 不锁房：另一个 IP 用正确口令可以直接进入。
+    const other = await join(
+      server.app,
+      room.gameId,
+      { nickname: 'good', password: 'abcd' },
+      undefined,
+      '10.9.9.10',
+    );
+    expect(other.statusCode).toBe(200);
+  });
+
+  it('满员、开局后加入与幂等就座', async () => {
+    const room = await createRoom(server.app, st, { maxPlayers: 5 }, { isTest: true });
+    const players: string[] = [];
+    for (let i = 1; i <= 5; i += 1) {
+      const cookie = await guest(server.app, `S${i}`);
+      const response = await join(server.app, room.gameId, { nickname: `S${i}` }, cookie);
+      expect(response.statusCode).toBe(200);
+      players.push(cookie);
+    }
+    const full = await join(server.app, room.gameId, { nickname: 'S6' });
+    expect(full.statusCode).toBe(409);
+    expect(errorCode(full)).toBe('ROOM_FULL');
+
+    // 同账号重复加入 → 幂等返回原座位。
+    const again = await join(server.app, room.gameId, { nickname: 'S1' }, players[0]);
+    expect(again.statusCode).toBe(200);
+    expect(again.json<{ alreadySeated?: boolean }>().alreadySeated).toBe(true);
+
+    const dealt = await command(server.app, st.cookie, room.gameId, 'game.deal');
+    expect(dealt.statusCode).toBe(200);
+    const late = await join(server.app, room.gameId, { nickname: 'S7' });
+    expect(late.statusCode).toBe(409);
+    expect(errorCode(late)).toBe('ROOM_IN_PROGRESS');
+    // 开局后仍可旁观。
+    const watch = await join(server.app, room.gameId, { nickname: 'W', as: 'spectator' });
+    expect(watch.statusCode).toBe(200);
+  });
+
+  it('人数上限低于已入座被拒（MAX_PLAYERS_BELOW_SEATED）', async () => {
+    const room = await createRoom(server.app, st, { maxPlayers: 15 });
+    for (let i = 1; i <= 6; i += 1) {
+      const response = await join(server.app, room.gameId, { nickname: `C${i}` });
+      expect(response.statusCode).toBe(200);
+    }
+    const view = await server.app.inject({
+      method: 'GET',
+      url: `/api/games/${room.gameId}/view`,
+      headers: { cookie: st.cookie },
+    });
+    const settings = view.json<{ view: { settings: GameSettings } }>().view.settings;
+    const lowered = await command(server.app, st.cookie, room.gameId, 'game.settings.update', {
+      settings: settingsOf(settings, { maxPlayers: 5 }),
+    });
+    expect(lowered.statusCode).toBe(409);
+    expect(errorCode(lowered)).toBe('MAX_PLAYERS_BELOW_SEATED');
+
+    const ok = await command(server.app, st.cookie, room.gameId, 'game.settings.update', {
+      settings: settingsOf(settings, { maxPlayers: 6 }),
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(
+      ok.json<{ view: { room: { maxPlayers: number; seated: number } } }>().view.room,
+    ).toMatchObject({ maxPlayers: 6, seated: 6 });
+  });
+});
+
+describe('换剧本与结束对局（§2.17 / 设计 §15）', () => {
+  it('大厅可换剧本，开局后 SCRIPT_LOCKED；结束后加入返回 ROOM_NOT_FOUND', async () => {
+    const room = await createRoom(server.app, st, undefined, { isTest: true });
+
+    const switched = await server.app.inject({
+      method: 'POST',
+      url: `/api/games/${room.gameId}/script`,
+      headers: { cookie: st.cookie },
+      payload: { scriptId: 'tb' },
+    });
+    expect(switched.statusCode).toBe(200);
+
+    for (let i = 1; i <= 2; i += 1) {
+      const response = await join(server.app, room.gameId, { nickname: `D${i}` });
+      expect(response.statusCode).toBe(200);
+    }
+    expect((await command(server.app, st.cookie, room.gameId, 'game.deal')).statusCode).toBe(200);
+
+    const locked = await server.app.inject({
+      method: 'POST',
+      url: `/api/games/${room.gameId}/script`,
+      headers: { cookie: st.cookie },
+      payload: { scriptId: 'tb' },
+    });
+    expect(locked.statusCode).toBe(409);
+    expect(errorCode(locked)).toBe('SCRIPT_LOCKED');
+
+    expect((await command(server.app, st.cookie, room.gameId, 'game.end')).statusCode).toBe(200);
+    const gone = await join(server.app, room.gameId, { nickname: 'late' });
+    expect(gone.statusCode).toBe(404);
+    expect(errorCode(gone)).toBe('ROOM_NOT_FOUND');
+
+    const all = await server.app.inject({ method: 'GET', url: '/api/rooms?status=all&limit=50' });
+    expect(
+      all
+        .json<{ rooms: Array<{ id: string; status: string }> }>()
+        .rooms.find((item) => item.id === room.gameId)?.status,
+    ).toBe('ended');
+  });
+
+  it('说书人视野旁观：拿到 ST 形投影但命令全部拒绝', async () => {
+    const room = await createRoom(
+      server.app,
+      st,
+      { spectatorVision: 'storyteller' },
+      { isTest: true },
+    );
+    for (let i = 1; i <= 2; i += 1) {
+      expect((await join(server.app, room.gameId, { nickname: `V${i}` })).statusCode).toBe(200);
+    }
+    expect((await command(server.app, st.cookie, room.gameId, 'game.deal')).statusCode).toBe(200);
+
+    const watcher = await guest(server.app, 'watcher');
+    const entered = await join(
+      server.app,
+      room.gameId,
+      { nickname: 'watcher', as: 'spectator' },
+      watcher,
+    );
+    expect(entered.statusCode).toBe(200);
+    const view = entered.json<{ view: Record<string, unknown> }>().view;
+    expect((view.room as { spectatorVision: string }).spectatorVision).toBe('storyteller');
+    expect((view.me as { canAct: unknown }).canAct).toEqual({
+      nominate: false,
+      vote: false,
+      whisper: false,
+    });
+    const seats = view.seats as Array<Record<string, unknown>>;
+    expect(seats.length).toBeGreaterThan(0);
+    expect('trueRole' in seats[0]!).toBe(true);
+    expect(Array.isArray(view.nightQueue)).toBe(true);
+
+    const denied = await command(server.app, watcher, room.gameId, 'phase.advance');
+    expect(denied.statusCode).toBe(403);
+    expect(errorCode(denied)).toBe('AUTH_FORBIDDEN');
+    const deniedVote = await command(server.app, watcher, room.gameId, 'vote.cast');
+    expect(errorCode(deniedVote)).toBe('AUTH_FORBIDDEN');
+  });
+});

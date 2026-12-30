@@ -12,6 +12,8 @@ interface Props {
   connection: ConnectionStatus;
   view: GameView['me']['view'] | null;
   seat: number | null;
+  /** 旁观者视野（§2.5.2）：说书人视野旁观在顶栏常驻警示徽标。 */
+  spectatorVision?: 'player' | 'storyteller';
   onOpenSettings?: () => void;
   /** 只读回看页入口（§2.18 / 设计 §16.1）：跨阶段常驻，窄屏只留图标。 */
   onOpenLog?: () => void;
@@ -31,6 +33,8 @@ export function TopBar({
   phase,
   connection,
   seat,
+  view,
+  spectatorVision,
   onOpenSettings,
   onOpenLog,
   onLeave,
@@ -72,6 +76,11 @@ export function TopBar({
         <Badge tone="accent" testId="phase">
           {PHASE_LABEL[phase]}
         </Badge>
+        {view === 'spectator' && spectatorVision === 'storyteller' ? (
+          <Badge tone="warning" testId="st-vision-badge">
+            说书人视野旁观
+          </Badge>
+        ) : null}
         <button
           type="button"
           className={`connection connection-${connection} is-optional`}

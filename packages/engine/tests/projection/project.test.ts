@@ -73,6 +73,19 @@ function hiddenScenario(): GameTruth {
   return must(state, 'p2', 'whisper.accept', { inviteId: state.whisperInvites[0]!.id });
 }
 
+/** 说书人视野旁观（§2.5.2）：同一张牌面对旁观者开放身份字段，但仍是只读投影。 */
+function stVisionScenario(): GameTruth {
+  let state = lobbyWithPlayers();
+  state = must(state, 'st', 'game.settings.update', {
+    settings: { ...state.settings, spectatorVision: 'storyteller' },
+  });
+  state = toDay(must(state, 'st', 'game.deal'));
+  return must(state, 'st', 'st.token.add', {
+    seat: 3,
+    token: { kind: 'poisoned', sourceSeat: 1, expiresAt: 'dawn' },
+  });
+}
+
 describe('视图契约基线（§2.5.1）', () => {
   it('三类收件人的键集合基线（多余字段即失败）', () => {
     const state = publicScenario();
@@ -83,6 +96,15 @@ describe('视图契约基线（§2.5.1）', () => {
       spectator: keyPaths(viewOf(state, { kind: 'spectator' })),
     };
     expect(views).toMatchSnapshot();
+  });
+
+  it('说书人视野旁观与 ST 同形，但 me.view 仍是 spectator（无权限）', () => {
+    const state = stVisionScenario();
+    const view = viewOf(state, { kind: 'spectator' });
+    expect(view.me.view).toBe('spectator');
+    expect(view.me.canAct).toEqual({ nominate: false, vote: false, whisper: false });
+    expect(view.room.spectatorVision).toBe('storyteller');
+    expect(view).toMatchSnapshot();
   });
 
   it('玩家与旁观视图不含任何 ST 专属键', () => {
@@ -317,9 +339,10 @@ describe('视图契约基线（§2.5.1）', () => {
       ok: false,
       error: { code: 'AUTH_FORBIDDEN' },
     });
+    // §2.5.2：旁观者（未就座）在授权阶段就被拒绝，不再走到 NOT_SEATED。
     expect(act(state, 'p9', 'role.ack')).toMatchObject({
       ok: false,
-      error: { code: 'NOT_SEATED' },
+      error: { code: 'AUTH_FORBIDDEN' },
     });
     expect(() => viewOf(state, { kind: 'player', seat: 99 })).toThrow(/不存在/);
   });

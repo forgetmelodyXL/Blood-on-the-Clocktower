@@ -12,10 +12,24 @@ const ARGON_OPTIONS = {
   parallelism: 1,
 } as const;
 
+/**
+ * 房间口令比登录口令轻一档（§2.17.4）：低熵短口令，且"15 人同时进房"是常态。
+ * 独立并发闸 4：与登录闸 2 分开排队，进房高峰不会把登录堵住。
+ */
+const ROOM_ARGON_OPTIONS = {
+  algorithm: 2,
+  memoryCost: 9216,
+  timeCost: 2,
+  parallelism: 1,
+} as const;
+
 export const PASSWORD_MIN = 10;
 export const PASSWORD_MAX = 72;
 export const HASH_CONCURRENCY = 2;
 export const HASH_QUEUE_LIMIT = 16;
+export const ROOM_PASSWORD_MIN = 4;
+export const ROOM_PASSWORD_MAX = 32;
+export const ROOM_HASH_CONCURRENCY = 4;
 
 /** 内置弱口令（小写比较）：只挡最常被扫的那批，不做字典工程。 */
 const WEAK_PASSWORDS = new Set([
@@ -50,9 +64,14 @@ class HashGate {
   private active = 0;
   private queued: Array<() => void> = [];
 
+  constructor(
+    private readonly concurrency = HASH_CONCURRENCY,
+    private readonly queueLimit = HASH_QUEUE_LIMIT,
+  ) {}
+
   async run<T>(task: () => Promise<T>): Promise<T> {
-    if (this.active >= HASH_CONCURRENCY) {
-      if (this.queued.length >= HASH_QUEUE_LIMIT) throw new HashQueueFullError();
+    if (this.active >= this.concurrency) {
+      if (this.queued.length >= this.queueLimit) throw new HashQueueFullError();
       await new Promise<void>((resolve) => this.queued.push(resolve));
     }
     this.active += 1;
@@ -67,9 +86,10 @@ class HashGate {
 }
 
 const gate = new HashGate();
+const roomGate = new HashGate(ROOM_HASH_CONCURRENCY);
 
 /** 只用于测试断言"是否真的跑了一次哈希"，不含任何敏感信息。 */
-export const hashStats = { hashed: 0, verified: 0 };
+export const hashStats = { hashed: 0, verified: 0, roomHashed: 0, roomVerified: 0 };
 
 /** 用户不存在时也跑一次真实哈希，保证响应路径与耗时一致（防枚举/时序侧信道）。 */
 let dummyHash: Promise<string> | null = null;
@@ -115,4 +135,45 @@ export function validatePassword(password: string): EngineError | null {
     return { code: 'WEAK_PASSWORD', message: '密码过于常见，请换一个' };
   }
   return null;
+}
+
+/** 房间口令（§2.17.4）：4–32 位，允许纯数字，靠限频而不是复杂度兜底。 */
+export function validateRoomPassword(password: string): EngineError | null {
+  if (password.length < ROOM_PASSWORD_MIN || password.length > ROOM_PASSWORD_MAX) {
+    return {
+      code: 'INVALID_COMMAND',
+      message: `房间口令需 ${ROOM_PASSWORD_MIN}–${ROOM_PASSWORD_MAX} 位`,
+    };
+  }
+  return null;
+}
+
+/** 房间口令与登录口令各用一个闸；这里额外保留一份 dummy 哈希以对齐失败耗时。 */
+let roomDummyHash: Promise<string> | null = null;
+function roomDummyHashValue(): Promise<string> {
+  roomDummyHash ??= argonHash('botc-room-dummy-password', ROOM_ARGON_OPTIONS);
+  return roomDummyHash;
+}
+
+export function hashRoomPassword(password: string): Promise<string> {
+  return roomGate.run(async () => {
+    hashStats.roomHashed += 1;
+    return argonHash(password, ROOM_ARGON_OPTIONS);
+  });
+}
+
+/** 校验失败与限流都走这一条路径，避免时间侧信道区分错误原因。 */
+export async function verifyRoomPassword(hash: string | null, password: string): Promise<boolean> {
+  if (!hash) {
+    await roomGate.run(async () => {
+      hashStats.roomVerified += 1;
+      await argonVerify(await roomDummyHashValue(), password).catch(() => false);
+      return true;
+    });
+    return false;
+  }
+  return roomGate.run(async () => {
+    hashStats.roomVerified += 1;
+    return argonVerify(hash, password).catch(() => false);
+  });
 }

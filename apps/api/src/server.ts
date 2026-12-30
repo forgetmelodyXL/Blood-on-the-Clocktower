@@ -19,7 +19,7 @@ import { isUniqueViolation, type StoredUser } from './db/users';
 import { ScriptRepository } from './db/scripts';
 import { UserRepository } from './db/users';
 import { GameStore, type CommandOutcome, type SessionUser } from './gameStore';
-import type { StoredScript } from './db/types';
+import type { RoomRecord, StoredScript } from './db/types';
 import { assertEventPayloadSafe, canReceiveEvent } from '@botc/engine';
 import { Presence } from './presence';
 import { SessionService, sessionCookieOptions } from './auth/session';
@@ -29,16 +29,22 @@ import { maskEmail, normalizeEmail } from './auth/email';
 import {
   HashQueueFullError,
   hashPassword,
+  hashRoomPassword,
   validatePassword,
+  validateRoomPassword,
   verifyPassword,
+  verifyRoomPassword,
 } from './auth/password';
 import {
   ACCOUNT_LOCK_MS,
   FailureTracker,
+  FailureWindow,
   FixedWindowLimiter,
   LOGIN_IP_RULE,
   NICKNAME_RENAME_RULE,
   REGISTER_IP_RULE,
+  ROOM_LIST_RULE,
+  ROOM_PASSWORD_RULE,
 } from './auth/rate';
 import { BotDriver } from './bots/driver';
 import { isOriginAllowed, parseOrigins } from './auth/origin';
@@ -98,6 +104,24 @@ const ImportScriptBody = z
   .strict();
 const ShareScriptBody = z.object({ shared: z.boolean() }).strict();
 const SwitchScriptBody = z.object({ scriptId: z.string().min(1).max(120) }).strict();
+/** 大厅加入（§2.17.3）：`as=seat` 自动选最低空位，`as=spectator` 只看不坐。 */
+const RoomJoinBody = z
+  .object({
+    nickname: NicknameSchema.optional(),
+    password: z.string().min(1).max(64).optional(),
+    as: z.enum(['seat', 'spectator']),
+  })
+  .strict();
+const RoomPasswordBody = z.object({ password: z.string().min(1).max(32).nullable() }).strict();
+const RoomListQuerySchema = z
+  .object({
+    status: z.enum(['waiting', 'playing', 'ended', 'all', 'active']).optional(),
+    password: z.enum(['any', 'without']).optional(),
+    sort: z.enum(['recent', 'players']).optional(),
+    cursor: z.string().min(3).max(120).optional(),
+    limit: z.coerce.number().int().min(1).max(50).optional(),
+  })
+  .strict();
 
 /** `IMAGE_HOST_ALLOWLIST` 默认值（§2.9.1 / D21）。 */
 const DEFAULT_IMAGE_HOSTS = [
@@ -193,6 +217,8 @@ export async function buildServer(options: {
   const registerLimiter = new FixedWindowLimiter();
   const recoverLimiter = new FixedWindowLimiter();
   const renameLimiter = new FixedWindowLimiter();
+  const roomListLimiter = new FixedWindowLimiter();
+  const roomPasswordFailures = new FailureWindow();
   const failures = new FailureTracker();
 
   const clientIp = (request: FastifyRequest): string | null => request.ip ?? null;
@@ -1045,6 +1071,200 @@ export async function buildServer(options: {
     // 大厅默认只列进行中（D47）；`status=all` 用于历史局入口。
     const query = request.query as { status?: string };
     return { ok: true, games: await store.listGames(query.status === 'all') };
+  });
+
+  /** 大厅卡片只下发聚合信息，`stUserId` / `passwordHash` 永远不出现在响应里。 */
+  const roomSummary = (room: RoomRecord) => ({
+    id: room.id,
+    roomCode: room.roomCode,
+    status: room.status,
+    scriptName: room.scriptName,
+    scriptIsCustom: room.scriptIsCustom,
+    stNickname: room.stNickname,
+    seated: room.seated,
+    maxPlayers: room.maxPlayers,
+    hasPassword: room.hasPassword,
+    spectatorVision: room.spectatorVision,
+    day: room.day,
+    createdAt: room.createdAt,
+  });
+
+  const publicSettings = (room: RoomRecord) => ({
+    maxPlayers: room.settings.maxPlayers,
+    spectatorVision: room.settings.spectatorVision,
+    whisperVisibility: room.settings.whisperVisibility,
+    playerWhisperEnabled: room.settings.playerWhisperEnabled,
+    hasPassword: room.hasPassword,
+  });
+
+  /** 大厅目录（§2.17.1）：默认等待中 + 游戏中，`status=all` 才含已结束。 */
+  app.get('/api/rooms', async (request, reply) => {
+    const parsed = RoomListQuerySchema.safeParse(request.query);
+    if (!parsed.success) {
+      return reply
+        .code(400)
+        .send({ ok: false, error: { code: 'INVALID_COMMAND', message: '查询参数不合法' } });
+    }
+    if (!roomListLimiter.hit(`rooms:${clientIp(request)}`, ROOM_LIST_RULE)) return tooMany(reply);
+    let cursor: { createdAt: string; id: string } | null = null;
+    if (parsed.data.cursor) {
+      const [at, id] = parsed.data.cursor.split('|');
+      if (!at || !id) {
+        return reply
+          .code(400)
+          .send({ ok: false, error: { code: 'INVALID_COMMAND', message: '游标不合法' } });
+      }
+      cursor = { createdAt: at, id };
+    }
+    const limit = parsed.data.limit ?? 20;
+    const sort = parsed.data.sort ?? 'recent';
+    const records = await store.listRooms({
+      status: parsed.data.status ?? 'active',
+      password: parsed.data.password ?? 'any',
+      sort,
+      cursor,
+      limit,
+    });
+    const page = records.slice(0, limit);
+    const last = page[page.length - 1];
+    // `players` 排序没有稳定的 keyset，翻页只在 `recent` 下提供（R1 房间量小）。
+    const nextCursor =
+      sort === 'recent' && records.length > limit && last
+        ? `${last.createdAtCursor}|${last.id}`
+        : null;
+    return { ok: true, rooms: page.map(roomSummary), nextCursor, serverNow: Date.now() };
+  });
+
+  /** 房间详情（§2.17.1 / 设计 §15.9）：只给公开设置，不给玩家名单与口令哈希。 */
+  app.get('/api/rooms/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const room = await store.roomDetail(id);
+    if (!room) return fail(reply, { code: 'ROOM_NOT_FOUND', message: '房间不存在或已关闭' });
+    return {
+      ok: true,
+      room: { ...roomSummary(room), settings: publicSettings(room) },
+    };
+  });
+
+  /**
+   * 加入房间（§2.17.3）。校验顺序固定：存在且未结束 → 口令 → 阶段 → 满员 → 幂等。
+   * 口令失败按 `(ip, roomId)` 限频，但**从不锁房**。
+   */
+  app.post('/api/rooms/:id/join', async (request, reply) => {
+    const parsed = RoomJoinBody.safeParse(request.body);
+    if (!parsed.success) {
+      return reply
+        .code(400)
+        .send({ ok: false, error: { code: 'INVALID_COMMAND', message: '请求不合法' } });
+    }
+    const { id } = request.params as { id: string };
+    const room = await store.roomDetail(id);
+    if (!room || room.status === 'ended') {
+      return fail(reply, { code: 'ROOM_NOT_FOUND', message: '房间不存在或已关闭' });
+    }
+    const existing = await sessionFromRequest(request);
+    const nickname = parsed.data.nickname?.trim() ?? existing?.nickname ?? '';
+    if (!existing && !nickname) {
+      return fail(reply, { code: 'AUTH_REQUIRED', message: '请先设置昵称' });
+    }
+    const isSt = existing?.userId === room.stUserId;
+    if (room.hasPassword && !isSt) {
+      const password = parsed.data.password;
+      if (!password) {
+        return fail(reply, { code: 'ROOM_PASSWORD_REQUIRED', message: '该房间需要口令' });
+      }
+      const key = `${clientIp(request) ?? 'unknown'}:${room.id}`;
+      // 先取限流状态，校验照常执行：失败与限流的响应时间保持一致。
+      const blocked = roomPasswordFailures.blocked(key, ROOM_PASSWORD_RULE);
+      const verified = await withHashGate(reply, () =>
+        verifyRoomPassword(room.passwordHash, password),
+      );
+      if (!verified.ok) return;
+      if (!verified.value) {
+        roomPasswordFailures.note(key, ROOM_PASSWORD_RULE);
+        return blocked
+          ? tooMany(reply)
+          : fail(reply, { code: 'ROOM_PASSWORD_INVALID', message: '房间口令不正确' });
+      }
+      if (blocked) return tooMany(reply);
+      roomPasswordFailures.reset(key);
+    }
+
+    const user = existing ?? (await ensureGuest(request, reply, nickname));
+    const live = await store.ensure(room.id);
+    if (!live) return fail(reply, { code: 'ROOM_NOT_FOUND', message: '房间不存在或已关闭' });
+    const session: SessionUser = { userId: user.userId, nickname: user.nickname };
+
+    if (isSt) {
+      return {
+        ok: true,
+        gameId: room.id,
+        roomCode: room.roomCode,
+        view: await store.view(room.id, user.userId),
+      };
+    }
+
+    if (parsed.data.as === 'spectator') {
+      return {
+        ok: true,
+        gameId: room.id,
+        roomCode: room.roomCode,
+        view: await store.view(room.id, user.userId),
+      };
+    }
+
+    const mine = live.state.seats.find((seat) => seat.userId === user.userId);
+    if (mine) {
+      return {
+        ok: true,
+        gameId: room.id,
+        roomCode: room.roomCode,
+        alreadySeated: true,
+        view: await store.view(room.id, user.userId),
+      };
+    }
+    if (live.state.phase !== 'lobby') {
+      return fail(reply, { code: 'ROOM_IN_PROGRESS', message: '对局已开始，你可以旁观' });
+    }
+    const target = live.state.seats.find(
+      (seat) => seat.index <= room.maxPlayers && seat.userId === null,
+    );
+    if (!target) return fail(reply, { code: 'ROOM_FULL', message: '房间已满' });
+    const outcome = await store.execute(room.id, session, {
+      id: randomUUID(),
+      type: 'seat.take',
+      payload: { seat: target.index },
+    });
+    if (!outcome.ok) return fail(reply, outcome.error);
+    return { ok: true, gameId: room.id, roomCode: room.roomCode, view: outcome.view };
+  });
+
+  /** 设置/清除房间口令（§2.17.4）：说书人 + 大厅；口令不写事件、不进 settings。 */
+  app.post('/api/rooms/:id/password', async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const parsed = RoomPasswordBody.safeParse(request.body);
+    if (!parsed.success) {
+      return reply
+        .code(400)
+        .send({ ok: false, error: { code: 'INVALID_COMMAND', message: '房间口令需 4–32 位' } });
+    }
+    const { id } = request.params as { id: string };
+    const room = await store.roomDetail(id);
+    if (!room) return fail(reply, { code: 'ROOM_NOT_FOUND', message: '房间不存在或已关闭' });
+    const password = parsed.data.password;
+    if (password !== null) {
+      const invalid = validateRoomPassword(password);
+      if (invalid) return fail(reply, invalid);
+    }
+    const hashed = await withHashGate(reply, async () =>
+      password === null ? null : await hashRoomPassword(password),
+    );
+    if (!hashed.ok) return;
+    const outcome = await store.setPassword(id, user, hashed.value);
+    if (!outcome.ok) return fail(reply, outcome.error);
+    broadcast(id, []);
+    return { ok: true, hasPassword: password !== null };
   });
 
   app.post('/api/games', async (request, reply) => {

@@ -20,6 +20,7 @@ export function SpectatorRoom({
   onExport,
 }: Props) {
   const whisperSeats = new Set(view.whispers.flatMap((whisper) => [whisper.a, whisper.b]));
+  const stVision = view.room.spectatorVision === 'storyteller';
   return (
     <AppShell
       mode="spectator"
@@ -31,18 +32,28 @@ export function SpectatorRoom({
         <section className="panel seat-panel" data-testid="spectator-seats">
           <header className="panel-head">
             <h3>座位</h3>
-            <span className="panel-meta">旁观只读</span>
+            <span className="panel-meta">{stVision ? '说书人视野旁观（只读）' : '旁观只读'}</span>
           </header>
+          {stVision ? (
+            <p className="warn-note" data-testid="spectator-st-vision">
+              说书人视野：可见全部身份、标记与夜序，但不能执行任何操作。
+            </p>
+          ) : null}
           <SeatRing
             seats={view.seats}
             view="spectator"
+            showRoles={stVision}
             meSeat={null}
             whisperSeats={whisperSeats}
             day={view.day}
             phaseLabel="旁观"
             aliveCount={view.seats.filter((seat) => seat.alive && seat.nickname).length}
           />
-          <p className="panel-hint">旁观者看不到真实角色、标记与夜序。</p>
+          <p className="panel-hint">
+            {stVision
+              ? '旁观者看不到聊天内容，也不会获得说书人的任何操作权限。'
+              : '旁观者看不到真实角色、标记与夜序。'}
+          </p>
         </section>
       }
       center={
