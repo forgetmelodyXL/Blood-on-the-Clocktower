@@ -19,8 +19,6 @@ export interface AdminUserRow {
   lastLoginAt: number | null;
   createdAt: number;
   sessionCount: number;
-  /** keyset 游标用的完整精度文本，不进入 DTO。 */
-  createdAtCursor: string;
 }
 
 export interface AdminUserPage {
@@ -84,7 +82,9 @@ export class AdminRepository {
     if (query.status === 'disabled') clauses.push('u.disabled_at IS NOT NULL');
     if (query.cursor) {
       params.push(query.cursor.createdAt, query.cursor.id);
-      clauses.push(`(u.created_at, u.id) < ($${params.length - 1}::timestamptz, $${params.length}::text)`);
+      clauses.push(
+        `(u.created_at, u.id) < ($${params.length - 1}::timestamptz, $${params.length}::text)`,
+      );
     }
     params.push(query.limit + 1);
     const result = await this.pool.query<UserListSqlRow>(
@@ -117,7 +117,6 @@ export class AdminRepository {
         lastLoginAt: row.last_login_at ? row.last_login_at.getTime() : null,
         createdAt: Number(row.created_at_ms),
         sessionCount: Number(row.session_count),
-        createdAtCursor: row.created_at_text,
       })),
       nextCursor:
         result.rows.length > query.limit && last ? `${last.created_at_text}|${last.id}` : null,
@@ -177,10 +176,10 @@ export class AdminRepository {
         "SELECT id FROM games WHERE st_user_id = $1 AND status = 'lobby'",
         [input.targetId],
       );
-      await client.query(
-        'UPDATE users SET disabled_at = now(), disabled_by = $2 WHERE id = $1',
-        [input.targetId, input.actorId],
-      );
+      await client.query('UPDATE users SET disabled_at = now(), disabled_by = $2 WHERE id = $1', [
+        input.targetId,
+        input.actorId,
+      ]);
       const sessions = await this.deleteSessions(client, input.targetId);
       await this.writeAudit(
         client,

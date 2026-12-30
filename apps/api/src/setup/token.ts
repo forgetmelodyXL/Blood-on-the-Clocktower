@@ -77,10 +77,10 @@ export class SetupToken {
       const expected = Buffer.from(this.token, 'utf8');
       const actual = Buffer.from(candidate, 'utf8');
       if (expected.length === actual.length && timingSafeEqual(expected, actual)) {
-        this.failures = 0;
         return { ok: true };
       }
     }
+    // 累计失败（D49）：成功校验不清零，避免"错两次、对一次"绕过退出策略。
     this.failures += 1;
     if (this.failures >= 3) {
       await this.destroy();

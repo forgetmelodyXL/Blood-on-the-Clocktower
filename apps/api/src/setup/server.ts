@@ -8,13 +8,9 @@ import { FixedWindowLimiter } from '../auth/rate';
 import { normalizeEmail } from '../auth/email';
 import { hashPassword, validatePassword } from '../auth/password';
 import { isUniqueViolation, UserRepository } from '../db/users';
-import {
-  databaseUrlOf,
-  writeInstanceConfig,
-  type SetupDbConfig,
-} from './instance';
+import { databaseUrlOf, writeInstanceConfig, type SetupDbConfig } from './instance';
 import { initializeDatabase, testConnection } from './database';
-import { SetupToken } from './token';
+import type { SetupToken } from './token';
 import pg from 'pg';
 
 const { Pool } = pg;
@@ -136,7 +132,8 @@ export async function buildSetupServer(options: SetupServerOptions): Promise<{
 }> {
   const exit = options.exit ?? ((code: number) => process.exit(code));
   const version = options.version ?? process.env.BOTC_VERSION ?? '0.1.0';
-  const webDist = await resolveWebDist(options.webDist);
+  // 显式传 null 表示"强制内置页"（测试与无静态产物的最小部署）；缺省才按仓库布局探测。
+  const webDist = options.webDist === null ? null : await resolveWebDist(options.webDist);
 
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } });
   const dbLimiter = new FixedWindowLimiter();
@@ -343,7 +340,14 @@ export async function buildSetupServer(options: SetupServerOptions): Promise<{
       return setupError(reply, 'INVALID_COMMAND', '请先创建首个管理员');
     }
 
-    const { password: _password, ...database } = tested;
+    // 落盘只保留连接串与不含口令的展示信息（§2.19.1）。
+    const database = {
+      host: tested.host,
+      port: tested.port,
+      user: tested.user,
+      database: tested.database,
+      ssl: tested.ssl,
+    };
     try {
       await writeInstanceConfig(options.configPath, {
         version: 1,
@@ -373,7 +377,10 @@ export async function buildSetupServer(options: SetupServerOptions): Promise<{
     }
     try {
       const body = await readFile(target);
-      reply.header('Content-Type', MIME[path.extname(target).toLowerCase()] ?? 'application/octet-stream');
+      reply.header(
+        'Content-Type',
+        MIME[path.extname(target).toLowerCase()] ?? 'application/octet-stream',
+      );
       reply.header('Cache-Control', 'no-store');
       return reply.send(body);
     } catch {

@@ -101,6 +101,7 @@ export function Create({ onEnter, onNavigate }: Props) {
             kind: 'guest',
             email: null,
             emailVerified: false,
+            role: 'user',
           }),
     );
   };

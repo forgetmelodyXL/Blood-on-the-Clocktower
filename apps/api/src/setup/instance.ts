@@ -54,10 +54,7 @@ export async function readInstanceConfig(filePath: string): Promise<InstanceConf
 }
 
 /** 原子落盘：先写 `instance.json.tmp`（0600）再 rename，避免"半个配置"。 */
-export async function writeInstanceConfig(
-  filePath: string,
-  config: InstanceConfig,
-): Promise<void> {
+export async function writeInstanceConfig(filePath: string, config: InstanceConfig): Promise<void> {
   await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const temp = `${filePath}.tmp`;
   await writeFile(temp, `${JSON.stringify(config, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });

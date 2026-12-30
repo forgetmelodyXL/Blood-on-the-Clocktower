@@ -191,6 +191,16 @@ export function Hall({ deepLink, onClearDeepLink, onEnter, onNavigate }: Props) 
           </p>
         </div>
         <div className="row-gap">
+          {me?.role === 'admin' ? (
+            <button
+              type="button"
+              className="btn btn-ghost admin-entry"
+              data-testid="hall-admin-entry"
+              onClick={() => onNavigate('/admin/users')}
+            >
+              用户管理
+            </button>
+          ) : null}
           {me?.kind === 'account' ? (
             <button type="button" className="btn btn-ghost" onClick={() => onNavigate('/me')}>
               {me.nickname}

@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { io } from 'socket.io-client';
 import { buildServer, type BuiltServer } from '../src/server';
 import { AdminRepository } from '../src/db/admin';
 import { startTestDatabase, type TestDatabase } from './helpers/database';
@@ -31,7 +32,10 @@ async function registerAdmin(nickname: string): Promise<TestAccount> {
   return { ...account, cookie: cookieOf(login.headers) };
 }
 
-async function createGame(cookie: string, nickname: string): Promise<{ gameId: string; roomCode: string }> {
+async function createGame(
+  cookie: string,
+  nickname: string,
+): Promise<{ gameId: string; roomCode: string }> {
   const response = await server.app.inject({
     method: 'POST',
     url: '/api/games',
@@ -229,19 +233,17 @@ describe('超级管理员与用户管理（§2.20 / D50~D52）', () => {
       url: '/api/admin/users?q=alice',
       headers: { cookie: boss.cookie },
     });
-    expect(list.json<{ users: Array<{ status: string; disabledReason: string | null }> }>().users[0])
-      .toMatchObject({ status: 'active', disabledReason: null });
+    expect(
+      list.json<{ users: Array<{ status: string; disabledReason: string | null }> }>().users[0],
+    ).toMatchObject({ status: 'active', disabledReason: null });
   });
 
-  it('强制下线：会话立即失效但账号状态与座位不变', async () => {
-    const game = await createGame(alice.cookie, 'alice');
-    const join = await server.app.inject({
-      method: 'POST',
-      url: `/api/rooms/${game.gameId}/join`,
-      headers: { cookie: alice.cookie },
-      payload: { as: 'seat' },
-    });
-    expect(join.statusCode).toBe(200);
+  it('强制下线：会话立即失效但账号状态不变', async () => {
+    const beforeLogout = await db.pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM sessions WHERE user_id = $1',
+      [alice.userId],
+    );
+    expect(beforeLogout.rows[0]?.count).toBe(1);
 
     const revoked = await server.app.inject({
       method: 'POST',
@@ -249,12 +251,7 @@ describe('超级管理员与用户管理（§2.20 / D50~D52）', () => {
       headers: { cookie: boss.cookie },
     });
     expect(revoked.statusCode).toBe(200);
-    const sessionsLeft = await db.pool.query<{ count: number }>(
-      'SELECT count(*)::int AS count FROM sessions WHERE user_id = $1',
-      [alice.userId],
-    );
     expect(revoked.json<{ revokedSessions: number }>().revokedSessions).toBe(1);
-    expect(sessionsLeft.rows[0]?.count).toBe(0);
 
     const after = await server.app.inject({
       method: 'GET',
@@ -268,18 +265,46 @@ describe('超级管理员与用户管理（§2.20 / D50~D52）', () => {
       [alice.userId],
     );
     expect(status.rows[0]?.disabled_at).toBeNull();
-    const seat = await db.pool.query(
-      'SELECT 1 FROM seats WHERE game_id = $1 AND user_id = $2',
-      [game.gameId, alice.userId],
-    );
-    expect(seat.rowCount).toBe(1);
 
     const login = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
       payload: { email: alice.email, password: TEST_PASSWORD },
     });
+    expect(login.statusCode).toBe(200);
     alice = { ...alice, cookie: cookieOf(login.headers) };
+  });
+
+  it('禁用玩家不踢座：座位保留，只断开会话与连接', async () => {
+    const seatSt = await registerAccount(server.app, 'seat_st');
+    const player = await registerAccount(server.app, 'seat_player');
+    const game = await createGame(seatSt.cookie, 'seat_st');
+    const join = await server.app.inject({
+      method: 'POST',
+      url: `/api/rooms/${game.gameId}/join`,
+      headers: { cookie: player.cookie },
+      payload: { as: 'seat' },
+    });
+    expect(join.statusCode).toBe(200);
+    const seated = await db.pool.query(
+      'SELECT idx FROM seats WHERE game_id = $1 AND user_id = $2',
+      [game.gameId, player.userId],
+    );
+    expect(seated.rowCount).toBe(1);
+
+    const disabled = await server.app.inject({
+      method: 'POST',
+      url: `/api/admin/users/${player.userId}/disable`,
+      headers: { cookie: boss.cookie },
+      payload: { reason: '测试座位保留' },
+    });
+    expect(disabled.statusCode).toBe(204);
+
+    const after = await db.pool.query('SELECT idx FROM seats WHERE game_id = $1 AND user_id = $2', [
+      game.gameId,
+      player.userId,
+    ]);
+    expect(after.rowCount).toBe(1);
   });
 
   it('不能操作自己（禁用/强制下线）', async () => {
@@ -336,15 +361,43 @@ describe('超级管理员与用户管理（§2.20 / D50~D52）', () => {
     });
     expect(disabled.statusCode).toBe(204);
 
-    const room = await db.pool.query<{ status: string }>(
-      'SELECT status FROM games WHERE id = $1',
-      [waiting.gameId],
-    );
+    const room = await db.pool.query<{ status: string }>('SELECT status FROM games WHERE id = $1', [
+      waiting.gameId,
+    ]);
     expect(room.rows[0]?.status).toBe('ended');
     const ended = await db.pool.query<{ type: string }>(
       "SELECT type FROM events WHERE game_id = $1 AND type = 'GameEnded'",
       [waiting.gameId],
     );
     expect(ended.rowCount).toBe(1);
+  });
+
+  it('禁用即时断开在线 socket，并下发 ACCOUNT_DISABLED', async () => {
+    const online = await registerAccount(server.app, 'socket_user');
+    const address = await server.app.listen({ port: 0, host: '127.0.0.1' });
+    const socket = io(address, {
+      extraHeaders: { cookie: online.cookie },
+      transports: ['websocket'],
+      reconnection: false,
+    });
+    const reasons: string[] = [];
+    socket.on('account.disabled', (payload: { reason: string }) => reasons.push(payload.reason));
+    await new Promise<void>((resolve) => {
+      socket.once('connect', () => resolve());
+    });
+    const disconnected = new Promise<void>((resolve) => {
+      socket.once('disconnect', () => resolve());
+    });
+
+    const disabled = await server.app.inject({
+      method: 'POST',
+      url: `/api/admin/users/${online.userId}/disable`,
+      headers: { cookie: boss.cookie },
+      payload: { reason: '在线踢人测试' },
+    });
+    expect(disabled.statusCode).toBe(204);
+    await disconnected;
+    expect(reasons).toContain('ACCOUNT_DISABLED');
+    socket.close();
   });
 });

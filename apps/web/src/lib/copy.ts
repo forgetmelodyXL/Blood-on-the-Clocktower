@@ -146,3 +146,46 @@ export const LOG_COPY = {
   forbiddenTitle: '无法查看该对局日志',
   forbiddenHint: '只有该局的玩家、旁观者与说书人可以查看。日志是只读视图，不提供任何对局操作。',
 } as const;
+
+/** 首次安装（§2.19 / 设计 §19）：口令与数据库口令都不回显、不落前端存储。 */
+export const SETUP_COPY = {
+  eyebrow: '首次安装',
+  title: '初始化钟楼',
+  subtitle: '安装口令来自服务器启动横幅。完成后入口永久关闭，进程会退出并由 systemd 拉起。',
+  security: '请务必经 HTTPS 或 SSH 隧道访问：口令在明文链路上会被窃取。',
+  tokenPlaceholder: '粘贴服务器控制台打印的口令',
+  tokenInvalid: '口令不正确或已过期。请回服务器控制台确认最新口令。',
+  dbTestHint: '先测试连接，通过后才能建库并迁移。',
+  dbTestDisabled: '请先通过「测试连接」',
+  dbUnreachable: '数据库不可达：确认主机/端口、网络与 pg_hba.conf。',
+  dbAuthFailed: '用户名或密码不正确。',
+  dbPermission: '该数据库用户没有建库权限，请授权或改用其他账号。',
+  dbVersion: '需要 PostgreSQL 14 及以上版本。',
+  migrationFailed: '迁移未完成：已执行的步骤会保留，修复后可重试；不会产生半个管理员账号。',
+  migrating: '正在建库并迁移，请勿关闭页面；迁移中不支持取消。',
+  adminHint: '超级管理员可以禁用用户、强制下线；本期不支持授予其他账号管理员权限。',
+  doneTitle: '安装完成',
+  closed: '安装入口已关闭。本实例已完成初始化，/setup 不再可用。',
+  noStore: '口令只用于本次请求，不写入浏览器存储；刷新后需要重新粘贴。',
+} as const;
+
+/** 用户管理（§2.20 / 设计 §20）。 */
+export const ADMIN_COPY = {
+  title: '用户管理',
+  subtitle: '禁用会立即失效登录与在线连接，但保留座位；强制下线只让会话失效。',
+  forbiddenTitle: '没有访问权限',
+  forbiddenHint: '用户管理只对管理员开放。若你认为这是误判，请联系实例管理员。',
+  emptyTitle: '还没有其他用户',
+  emptyHint: '注册用户会出现在这里。',
+  emptyFilter: '没有匹配的用户',
+  disableImpact: (sessions: number) =>
+    `禁用后该账号无法登录，当前 ${sessions} 个会话立即失效；座位按断线处理，由说书人决定去留。`,
+  enableImpact: '启用后该账号可以重新登录；不会自动恢复已失效的会话与原有座位。',
+  logoutImpact: (sessions: number) =>
+    `该账号当前 ${sessions} 个会话立即失效，需要重新登录；账号状态与座位不变。`,
+  reasonLabel: '禁用原因',
+  reasonPlaceholder: '2–100 字，写入审计，不对被禁用用户展示',
+  reasonRule: '请填写 2–100 字的禁用原因',
+  self: '不能操作自己',
+  lastAdmin: '至少保留一名可用管理员，请先授予其他账号管理员权限。',
+} as const;

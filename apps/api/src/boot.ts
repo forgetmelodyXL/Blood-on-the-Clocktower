@@ -1,4 +1,9 @@
-import { dataDirOf, instanceConfigPath, readInstanceConfig, type InstanceConfig } from './setup/instance';
+import {
+  dataDirOf,
+  instanceConfigPath,
+  readInstanceConfig,
+  type InstanceConfig,
+} from './setup/instance';
 import { SetupToken } from './setup/token';
 import { buildSetupServer } from './setup/server';
 import { createPool } from './db/pool';
@@ -51,7 +56,7 @@ function banner(options: {
     '',
     `  安装口令：${options.token}`,
     `  口令文件：${options.tokenPath}（0600）`,
-    '  连续 3 次口令错误会退出进程，由 systemd 拉起后重新生成口令',
+    '  累计 3 次口令错误会退出进程，由 systemd 拉起后重新生成口令',
     `  请通过 HTTPS 或 SSH 隧道打开：http://127.0.0.1:${options.port}/setup`,
     line,
     '',
@@ -81,7 +86,7 @@ export async function startServer(options: StartOptions = {}): Promise<void> {
     const token = await SetupToken.create({
       dataDir: mode.dataDir,
       onExhausted: () => {
-        console.error('[setup] 安装口令连续 3 次校验失败，进程退出；重启后会生成新口令。');
+        console.error('[setup] 安装口令累计 3 次校验失败，进程退出；重启后会生成新口令。');
         exit(1);
       },
     });

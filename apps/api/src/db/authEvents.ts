@@ -43,14 +43,7 @@ export class AuthEventRepository {
     await this.pool.query(
       `INSERT INTO auth_events (user_id, ip, kind, actor_user_id, target_user_id, reason)
        VALUES ($1, $2, $3, $4, $5, $6)`,
-      [
-        userId,
-        ip,
-        kind,
-        meta.actorUserId ?? null,
-        meta.targetUserId ?? null,
-        meta.reason ?? null,
-      ],
+      [userId, ip, kind, meta.actorUserId ?? null, meta.targetUserId ?? null, meta.reason ?? null],
     );
   }
 }

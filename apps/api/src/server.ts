@@ -255,10 +255,13 @@ export async function buildServer(options: {
     sidSockets.delete(sid);
   };
 
-  /** 管理端禁用/强制下线：清掉该用户的全部会话缓存（库内已删）。 */
+  /** 管理端禁用/强制下线：只清会话缓存；socket 由 `disconnectUserSockets` 带事件关闭。 */
   const forgetUserSessions = (userId: string) => {
     for (const [sid, cached] of [...sessionCache.entries()]) {
-      if (cached.user.userId === userId) dropSession(sid);
+      if (cached.user.userId !== userId) continue;
+      sessionCache.delete(sid);
+      sidBySessionId.delete(cached.sessionId);
+      sidSockets.delete(sid);
     }
   };
 
@@ -266,8 +269,11 @@ export async function buildServer(options: {
   const disconnectUserSockets = (userId: string, event: 'account.disabled' | 'account.logout') => {
     for (const socket of [...sockets.values()]) {
       if (socket.data.userId !== userId) continue;
-      socket.emit(event, { reason: event === 'account.disabled' ? 'ACCOUNT_DISABLED' : 'FORCED_LOGOUT' });
-      socket.disconnect(true);
+      socket.emit(event, {
+        reason: event === 'account.disabled' ? 'ACCOUNT_DISABLED' : 'FORCED_LOGOUT',
+      });
+      // 先让事件出队再断开：立刻 disconnect 会把排队中的包一起丢掉。
+      setTimeout(() => socket.disconnect(true), 50);
     }
   };
 
@@ -490,9 +496,10 @@ export async function buildServer(options: {
     if (!sid) return;
     const user = await sessionOf(sid);
     if (!user?.disabledAt) return;
-    await reply
-      .code(ERROR_STATUS.INVALID_CREDENTIALS)
-      .send({ ok: false, error: { code: 'INVALID_CREDENTIALS', message: '账号不可用，请重新登录' } });
+    await reply.code(ERROR_STATUS.INVALID_CREDENTIALS).send({
+      ok: false,
+      error: { code: 'INVALID_CREDENTIALS', message: '账号不可用，请重新登录' },
+    });
   });
 
   app.addHook('onSend', async (request, reply, payload) => {
@@ -747,6 +754,7 @@ export async function buildServer(options: {
       kind: profile.user.kind,
       email: maskEmail(profile.user.email),
       emailVerified: profile.user.emailVerified,
+      role: profile.user.role,
       createdAt: profile.createdAt,
       gameCount: profile.gameCount,
       needsEmail: needsEmail(profile.user),
@@ -1045,10 +1053,7 @@ export async function buildServer(options: {
       cursor,
       limit: parsed.data.limit ?? 20,
     });
-    return { ok: true, users: page.users.map((row) => {
-      const { createdAtCursor: _cursor, ...dto } = row;
-      return dto;
-    }), nextCursor: page.nextCursor };
+    return { ok: true, users: page.users, nextCursor: page.nextCursor };
   });
 
   app.post('/api/admin/users/:id/disable', async (request, reply) => {
@@ -1076,11 +1081,15 @@ export async function buildServer(options: {
     forgetUserSessions(id);
     disconnectUserSockets(id, 'account.disabled');
     for (const roomId of outcome.waitingRoomIds) {
-      const ended = await store.execute(roomId, { userId: id, nickname: target.nickname }, {
-        id: randomUUID(),
-        type: 'game.end',
-        payload: {},
-      });
+      const ended = await store.execute(
+        roomId,
+        { userId: id, nickname: target.nickname },
+        {
+          id: randomUUID(),
+          type: 'game.end',
+          payload: {},
+        },
+      );
       if (!ended.ok) {
         request.log.warn(
           { gameId: roomId, code: ended.error.code },

@@ -5,13 +5,7 @@ import { databaseUrlOf, type SetupDbConfig } from './instance';
 const { Client, Pool } = pg;
 
 export type DbFailureReason =
-  | 'network'
-  | 'auth'
-  | 'permission'
-  | 'database-missing'
-  | 'version'
-  | 'migration'
-  | 'unknown';
+  'network' | 'auth' | 'permission' | 'database-missing' | 'version' | 'migration' | 'unknown';
 
 export type DbTestResult =
   | { ok: true; serverVersion: string; latencyMs: number; databaseExists: boolean }

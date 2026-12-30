@@ -52,7 +52,11 @@ describe('首次安装 setup 模式（§2.19 / D48/D49）', () => {
       expect(status.statusCode).toBe(200);
       expect(status.json()).toMatchObject({ ok: true, initialized: false });
 
-      const missing = await app.inject({ method: 'POST', url: '/api/setup/db/test', payload: dbConfig() });
+      const missing = await app.inject({
+        method: 'POST',
+        url: '/api/setup/db/test',
+        payload: dbConfig(),
+      });
       expect(missing.statusCode).toBe(401);
       expect(missing.json<{ error: { code: string } }>().error.code).toBe('SETUP_TOKEN_REQUIRED');
 
@@ -142,9 +146,9 @@ describe('首次安装 setup 模式（§2.19 / D48/D49）', () => {
         payload: { ...dbConfig(), password: 'definitely-wrong' },
       });
       expect(failedAuth.statusCode).toBe(400);
-      expect(failedAuth.json<{ error: { code: string; details?: { reason: string } } }>()).toMatchObject(
-        { error: { code: 'SETUP_DB_UNREACHABLE', details: { reason: 'auth' } } },
-      );
+      expect(
+        failedAuth.json<{ error: { code: string; details?: { reason: string } } }>(),
+      ).toMatchObject({ error: { code: 'SETUP_DB_UNREACHABLE', details: { reason: 'auth' } } });
 
       // 库尚不存在：凭据正确时连 `postgres` 复核，交给 db/init 建库。
       const tested = await app.inject({
@@ -253,7 +257,10 @@ describe('首次安装 setup 模式（§2.19 / D48/D49）', () => {
     await server.app.ready();
     try {
       for (const url of ['/api/setup/status', '/api/setup/finish']) {
-        const response = await server.app.inject({ method: url.endsWith('finish') ? 'POST' : 'GET', url });
+        const response = await server.app.inject({
+          method: url.endsWith('finish') ? 'POST' : 'GET',
+          url,
+        });
         expect(response.statusCode).toBe(404);
       }
     } finally {

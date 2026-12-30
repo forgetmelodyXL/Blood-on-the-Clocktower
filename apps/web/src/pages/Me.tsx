@@ -257,6 +257,7 @@ export function Me({ onNavigate }: Props) {
             ) : (
               <Badge tone="warning">游客</Badge>
             )}
+            {profile.role === 'admin' ? <Badge tone="accent">管理员</Badge> : null}
             {profile.needsEmail ? <Badge tone="warning">待补邮箱</Badge> : null}
           </div>
           <dl className="kv-grid account-facts">
@@ -451,6 +452,25 @@ export function Me({ onNavigate }: Props) {
                 修改密码
               </button>
               <p className="panel-hint">修改成功后其他设备会退出登录，当前设备保持登录。</p>
+            </section>
+          ) : null}
+
+          {profile.role === 'admin' ? (
+            <section className="panel" data-testid="admin-entry-card">
+              <header className="panel-head">
+                <h3>用户管理</h3>
+                <span className="panel-meta">管理员</span>
+              </header>
+              <p className="panel-hint">
+                查看用户列表、禁用或启用账号、强制下线。禁用会立即失效登录与在线连接。
+              </p>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onNavigate('/admin/users')}
+              >
+                打开用户管理
+              </button>
             </section>
           ) : null}
 
