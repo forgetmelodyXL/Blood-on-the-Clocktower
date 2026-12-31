@@ -129,7 +129,7 @@ sudo -u botc test -r /opt/botc/data/instance.json && echo readable
 | `WEB_ROOT`       | 静态资源目录，默认 `/opt/botc/web`（构建产物同步目标，由 API 同端口托管） |
 | `NODE_ENV`       | `production`（决定无 `instance.json` 时进入 setup 模式）                  |
 | `BOTC_DATA_DIR`  | `/opt/botc/data`，必须与后端一致                                          |
-| `PUBLIC_ORIGIN`  | 可空；填则带协议、不带结尾斜杠（如 `http://1.2.3.4:8080`）                |
+| `PUBLIC_ORIGIN`  | 可空；填则带协议、不带结尾斜杠（如 `http://<主机IP>:8080`）               |
 | `DATABASE_URL`   | **默认不要填**；仅排障时覆盖 `instance.json` 的连接串                     |
 
 升级/迁移不覆盖 `.env`；新版本新增键缺失时 `upgrade.sh` 预检会拒绝并给出示例行。
