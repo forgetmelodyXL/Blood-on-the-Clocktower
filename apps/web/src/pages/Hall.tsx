@@ -135,9 +135,18 @@ export function Hall({
     if (deepLink) onClearDeepLink();
   };
 
+  const ensureAccount = async (): Promise<api.AuthUser | null> => {
+    if (me) return me;
+    const result = await api.authMe();
+    if (!result.ok) return null;
+    setMe(result.user);
+    return result.user;
+  };
+
   const join = async (as: 'seat' | 'spectator', secret: string | null) => {
     if (!detail) return;
-    if (!me) {
+    const current = await ensureAccount();
+    if (!current) {
       // 加入座位/旁观都需要登录；登录后回到这个房间页。
       onNavigate(`/login?next=${encodeURIComponent(`/g/${detail.roomCode}`)}`);
       return;
@@ -278,7 +287,11 @@ export function Hall({
           type="button"
           className="btn btn-primary btn-sm"
           data-testid="hall-create"
-          onClick={() => onNavigate(me ? '/create' : '/login?next=%2Fcreate')}
+          onClick={() => {
+            void ensureAccount().then((current) =>
+              onNavigate(current ? '/create' : '/login?next=%2Fcreate'),
+            );
+          }}
         >
           创建房间
         </button>
@@ -301,7 +314,11 @@ export function Hall({
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            onClick={() => onNavigate(me ? '/create' : '/login?next=%2Fcreate')}
+            onClick={() => {
+              void ensureAccount().then((current) =>
+                onNavigate(current ? '/create' : '/login?next=%2Fcreate'),
+              );
+            }}
           >
             创建房间
           </button>

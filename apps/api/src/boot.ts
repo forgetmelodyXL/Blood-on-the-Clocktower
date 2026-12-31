@@ -57,7 +57,7 @@ function banner(options: {
     `  安装口令：${options.token}`,
     `  口令文件：${options.tokenPath}（0600）`,
     '  累计 3 次口令错误会退出进程，由 systemd 拉起后重新生成口令',
-    `  请通过 HTTPS 或 SSH 隧道打开：http://127.0.0.1:${options.port}/setup`,
+    `  请通过 HTTPS 或 SSH 隧道打开：http://${options.host === '0.0.0.0' ? '<主机IP>' : options.host}:${options.port}/setup`,
     line,
     '',
   ].join('\n');
@@ -66,6 +66,15 @@ function banner(options: {
 export interface StartOptions {
   env?: NodeJS.ProcessEnv;
   exit?: (code: number) => void;
+}
+
+/**
+ * setup 模式监听地址（§2.19）：默认只监听本机；安装/验收环境可用
+ * `SETUP_HOST=0.0.0.0` 通过 `IP:端口/setup` 打开安装页。
+ * 口令仍只认 `X-Setup-Token` 头，不随监听地址放宽。
+ */
+export function setupHostOf(env: NodeJS.ProcessEnv = process.env): string {
+  return env.SETUP_HOST?.trim() || '127.0.0.1';
 }
 
 /** 进程入口（`index.ts` 只负责读环境文件后调用这里）。 */
@@ -81,7 +90,7 @@ export async function startServer(options: StartOptions = {}): Promise<void> {
   }
 
   if (mode.kind === 'setup') {
-    const host = '127.0.0.1';
+    const host = setupHostOf(env);
     const port = Number(env.SETUP_PORT ?? 8080);
     const token = await SetupToken.create({
       dataDir: mode.dataDir,

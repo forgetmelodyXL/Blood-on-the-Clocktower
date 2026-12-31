@@ -53,6 +53,7 @@ import { isOriginAllowed, parseOrigins } from './auth/origin';
 import { NullVoiceProvider } from './voice/null';
 import type { VoiceProvider } from './voice/provider';
 import { importOfficialScript } from '@botc/content';
+import { registerWebRoot } from './webRoot';
 
 const SESSION_COOKIE = 'botc_sid';
 
@@ -178,6 +179,8 @@ export async function buildServer(options: {
   pool: PgPool;
   /** 依赖注入点（§2.10）：R2 换成 LiveKitProvider，不改业务代码。 */
   voice?: VoiceProvider;
+  /** 正常模式的静态产物目录；缺省读 `WEB_ROOT`，为空则不托管。 */
+  webRoot?: string | null;
 }): Promise<BuiltServer> {
   // 反代后面必须信任 X-Forwarded-For，否则 request.ip 恒为 127.0.0.1，
   // 登录/注册限流与审计日志会退化成"全站共用一个 IP 桶"。
@@ -1700,6 +1703,16 @@ export async function buildServer(options: {
     presence.close();
     await io.close();
   });
+
+  // 静态托管只读 GET，且在全部业务路由之后注册：`/api`、`/socket.io` 优先。
+  const webRoot =
+    options.webRoot === undefined ? (process.env.WEB_ROOT?.trim() ?? '') : (options.webRoot ?? '');
+  if (webRoot) {
+    const mounted = await registerWebRoot(app, webRoot);
+    if (!mounted) {
+      app.log.warn({ webRoot }, 'WEB_ROOT 下没有 index.html，跳过静态托管');
+    }
+  }
 
   return { app, io, store };
 }

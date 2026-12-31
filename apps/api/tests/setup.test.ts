@@ -1,9 +1,11 @@
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { AddressInfo } from 'node:net';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildServer } from '../src/server';
+import { setupHostOf } from '../src/boot';
 import { buildSetupServer } from '../src/setup/server';
 import { SetupToken } from '../src/setup/token';
 import { instanceConfigPath, readInstanceConfig, databaseUrlOf } from '../src/setup/instance';
@@ -247,6 +249,44 @@ describe('首次安装 setup 模式（§2.19 / D48/D49）', () => {
       expect(page.headers['content-type']).toContain('text/html');
       expect(page.body).toContain('首次安装');
       expect(page.body).not.toContain('<input');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('SETUP_HOST 决定监听地址：默认本机，测试模式可 0.0.0.0；口令仍只认请求头', async () => {
+    expect(setupHostOf({})).toBe('127.0.0.1');
+    expect(setupHostOf({ SETUP_HOST: '0.0.0.0' })).toBe('0.0.0.0');
+
+    const token = await SetupToken.create({ dataDir, onExhausted: () => undefined });
+    const { app } = await buildSetupServer({
+      token,
+      configPath: instanceConfigPath({ BOTC_DATA_DIR: dataDir }),
+      webDist: null,
+    });
+    await app.listen({ host: setupHostOf({ SETUP_HOST: '0.0.0.0' }), port: 0 });
+    try {
+      const address = app.server.address() as AddressInfo;
+      expect(address.address).toBe('0.0.0.0');
+
+      const missing = await app.inject({
+        method: 'POST',
+        url: '/api/setup/token',
+      });
+      expect(missing.statusCode).toBe(401);
+      expect(missing.json<{ error: { code: string } }>().error.code).toBe('SETUP_TOKEN_REQUIRED');
+
+      const ok = await app.inject({
+        method: 'POST',
+        url: '/api/setup/token',
+        headers: { 'x-setup-token': token.reveal() },
+      });
+      expect(ok.statusCode).toBe(200);
+
+      // 页面本身免口令，能通过 `IP:端口/setup` 打开。
+      const page = await app.inject({ method: 'GET', url: '/setup' });
+      expect(page.statusCode).toBe(200);
+      expect(page.headers['content-type']).toContain('text/html');
     } finally {
       await app.close();
     }

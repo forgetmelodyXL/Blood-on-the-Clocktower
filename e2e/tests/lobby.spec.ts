@@ -1,5 +1,10 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
-import { registerViaUi } from './helpers/accounts';
+import {
+  registerViaApi,
+  registerViaUi,
+  uniqueNickname,
+  type AccountInput,
+} from './helpers/accounts';
 
 test.setTimeout(180_000);
 
@@ -10,8 +15,8 @@ async function openStoryteller(browser: Browser, nickname: string) {
   await expect(page.getByTestId('hall-create')).toBeVisible();
   const stamp = Date.now().toString(36);
   await registerViaUi(page, {
-    nickname: `${nickname}${stamp}`.slice(0, 16),
-    email: `lobby_${stamp}@example.com`,
+    nickname: `${nickname}${stamp}`.slice(0, 20),
+    username: `st_${stamp}`.slice(0, 20),
   });
   await page.getByTestId('hall-create').click();
   await expect(page.getByTestId('create-room')).toBeEnabled();
@@ -35,38 +40,69 @@ async function openHall(browser: Browser): Promise<{ page: Page; context: Browse
   return { page, context };
 }
 
-test('大厅：首页即大厅、无邀请码表单；深链打开详情并加入；窄屏无横向滚动', async ({ browser }) => {
+/** 未登录访问 `/g/:code`：跳登录并带 next；注册后回到原房间页。 */
+async function registerFromLoginGate(page: Page, next: string, input: AccountInput): Promise<void> {
+  await expect(page.getByTestId('auth-page-login')).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('next')).toBe(next);
+  await page.getByTestId('to-register').click();
+  await expect(page.getByTestId('auth-page-register')).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('next')).toBe(next);
+  await page.getByTestId('register-nickname').fill(input.nickname);
+  await page.getByTestId('register-username').fill(input.username ?? `gate_${Date.now()}`);
+  await page.getByTestId('register-password').fill(input.password ?? 'e2e-password-1');
+  await page.getByTestId('register-confirm').fill(input.password ?? 'e2e-password-1');
+  await page.getByTestId('register-submit').click();
+  await expect(page.getByTestId('recovery-code')).toBeVisible();
+  await page.getByTestId('recovery-saved').check();
+  await page.getByTestId('recovery-continue').click();
+  await expect(page).toHaveURL(new RegExp(`${next.replace('/', '\\/')}$`));
+  await expect(page.getByTestId('room-detail')).toBeVisible();
+}
+
+test('大厅：匿名可浏览详情；建房、入座与 /g 深链需要登录；窄屏无横向滚动', async ({ browser }) => {
   const st = await openStoryteller(browser, '厅主');
   const roomCode = await createTestRoom(st.page);
 
-  const guest = await openHall(browser);
+  const anonymous = await openHall(browser);
   // 需求第 1 条：取消邀请码加入——首页没有任何房间码输入/加入表单。
-  await expect(guest.page.getByTestId('room-code-input')).toHaveCount(0);
-  await expect(guest.page.getByTestId('join-room')).toHaveCount(0);
+  await expect(anonymous.page.getByTestId('room-code-input')).toHaveCount(0);
+  await expect(anonymous.page.getByTestId('join-room')).toHaveCount(0);
 
-  const card = guest.page.getByTestId(`hall-card-${roomCode}`);
+  const card = anonymous.page.getByTestId(`hall-card-${roomCode}`);
   await expect(card).toBeVisible();
   await expect(card).toContainText(roomCode);
   await expect(card).toContainText('0');
   await expect(card).toContainText('/ 15');
 
+  // 匿名可以看房间详情，但加入按钮会引导登录。
   await card.click();
-  await expect(guest.page.getByTestId('room-detail')).toBeVisible();
-  await expect(guest.page.getByTestId('room-detail')).toContainText('说书人');
-  await guest.page.getByTestId('drawer').getByRole('button', { name: '关闭' }).click();
-  await expect(guest.page.getByTestId('room-detail')).toHaveCount(0);
+  await expect(anonymous.page.getByTestId('room-detail')).toBeVisible();
+  await expect(anonymous.page.getByTestId('room-detail')).toContainText('说书人');
+  await expect(anonymous.page.getByTestId('room-login-hint')).toBeVisible();
+  await anonymous.page.getByTestId('drawer').getByRole('button', { name: '关闭' }).click();
+  await expect(anonymous.page.getByTestId('room-detail')).toHaveCount(0);
 
-  // `?room=CODE` 与 `/g/:CODE` 是房间深链：都解析到同一间房详情，加入仍走详情按钮。
-  await guest.page.goto(`/?room=${roomCode}`);
-  await expect(guest.page.getByTestId('drawer')).toContainText(roomCode);
-  await guest.page.goto(`/g/${roomCode}`);
-  await expect(guest.page.getByTestId('drawer')).toContainText(roomCode);
-  await guest.page.getByTestId('hall-nickname').fill('路人甲');
-  await guest.page.getByTestId('room-join').click();
-  await expect(guest.page.getByTestId('phase')).toHaveText('大厅');
-  await expect(guest.page.getByTestId('seat-1')).toContainText('路人甲');
+  // `?room=CODE` 仍只是详情浏览。
+  await anonymous.page.goto(`/?room=${roomCode}`);
+  await expect(anonymous.page.getByTestId('drawer')).toContainText(roomCode);
 
-  // 窄屏：430px 下大厅与深链详情都不产生横向滚动。
+  // 建房入口匿名点击 → 登录页，next 指回 /create。
+  await anonymous.page.goto('/');
+  await anonymous.page.getByTestId('hall-create').click();
+  await expect(anonymous.page.getByTestId('auth-page-login')).toBeVisible();
+  expect(new URL(anonymous.page.url()).searchParams.get('next')).toBe('/create');
+
+  // `/g/:code` 直接打开：匿名跳登录；注册成功后回到同一房间页并入座。
+  const player = await browser.newContext();
+  const playerPage = await player.newPage();
+  await playerPage.goto(`/g/${roomCode}`);
+  const nickname = uniqueNickname('路人');
+  await registerFromLoginGate(playerPage, `/g/${roomCode}`, { nickname });
+  await playerPage.getByTestId('room-join').click();
+  await expect(playerPage.getByTestId('phase')).toHaveText('大厅');
+  await expect(playerPage.getByTestId('seat-1')).toContainText(nickname);
+
+  // 窄屏：430px 下大厅与详情都不产生横向滚动。
   const mobile = await browser.newContext({ viewport: { width: 430, height: 900 } });
   const mobilePage = await mobile.newPage();
   await mobilePage.goto('/');
@@ -75,14 +111,15 @@ test('大厅：首页即大厅、无邀请码表单；深链打开详情并加�
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   expect(overflow).toBeLessThanOrEqual(1);
-  await mobilePage.goto(`/g/${roomCode}`);
+  await mobilePage.goto(`/?room=${roomCode}`);
   await expect(mobilePage.getByTestId('room-detail')).toBeVisible();
   const detailOverflow = await mobilePage.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   expect(detailOverflow).toBeLessThanOrEqual(1);
   await mobile.close();
-  await guest.context.close();
+  await player.close();
+  await anonymous.context.close();
   await st.context.close();
 });
 
@@ -96,23 +133,25 @@ test('房间口令：设置后需口令加入，错误统一提示，正确后�
   await expect(st.page.getByTestId('room-password-clear')).toBeEnabled();
   await st.page.getByTestId('drawer').getByRole('button', { name: '关闭' }).click();
 
-  const guest = await openHall(browser);
-  await expect(guest.page.getByTestId(`hall-card-${roomCode}`)).toContainText('需口令');
-  await guest.page.getByTestId(`hall-card-${roomCode}`).click();
-  await guest.page.getByTestId('hall-nickname').fill('口令客');
-  await guest.page.getByTestId('room-join').click();
-  await expect(guest.page.getByTestId('room-password-modal')).toBeVisible();
+  const context = await browser.newContext();
+  const account = await registerViaApi(context, { nickname: uniqueNickname('口令客') });
+  const page = await context.newPage();
+  await page.goto('/');
+  await expect(page.getByTestId(`hall-card-${roomCode}`)).toContainText('需口令');
+  await page.getByTestId(`hall-card-${roomCode}`).click();
+  await page.getByTestId('room-join').click();
+  await expect(page.getByTestId('room-password-modal')).toBeVisible();
 
-  await guest.page.getByTestId('room-password-input').fill('0000');
-  await guest.page.getByTestId('room-password-submit').click();
-  await expect(guest.page.getByTestId('room-password-error')).toContainText('房间码或口令不正确');
+  await page.getByTestId('room-password-input').fill('0000');
+  await page.getByTestId('room-password-submit').click();
+  await expect(page.getByTestId('room-password-error')).toContainText('房间码或口令不正确');
 
-  await guest.page.getByTestId('room-password-input').fill('1234');
-  await guest.page.getByTestId('room-password-submit').click();
-  await expect(guest.page.getByTestId('phase')).toHaveText('大厅');
-  await expect(guest.page.getByTestId('seat-1')).toContainText('口令客');
+  await page.getByTestId('room-password-input').fill('1234');
+  await page.getByTestId('room-password-submit').click();
+  await expect(page.getByTestId('phase')).toHaveText('大厅');
+  await expect(page.getByTestId('seat-1')).toContainText(account.nickname);
 
-  await guest.context.close();
+  await context.close();
   await st.context.close();
 });
 

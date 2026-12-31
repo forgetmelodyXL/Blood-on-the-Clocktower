@@ -31,11 +31,11 @@ test('管理员：列表/搜索/禁用（原因校验）/启用/强制下线/不
 }) => {
   test.setTimeout(120_000);
   const stamp = Date.now().toString(36).slice(-5);
-  const adminEmail = `admin_${stamp}@example.com`;
+  const adminUsername = `admin_${stamp}`;
   const adminNickname = `管理${stamp}`;
 
   const registered = await page.request.post('/api/auth/register', {
-    data: { nickname: adminNickname, email: adminEmail, password: PASSWORD },
+    data: { nickname: adminNickname, username: adminUsername, password: PASSWORD },
   });
   expect(registered.ok()).toBeTruthy();
   const me = (await (await page.request.get('/api/auth/me')).json()) as {
@@ -45,14 +45,14 @@ test('管理员：列表/搜索/禁用（原因校验）/启用/强制下线/不
   // 角色提权后重建会话，拿到带 admin 的缓存。
   await page.request.post('/api/auth/logout');
   const login = await page.request.post('/api/auth/login', {
-    data: { email: adminEmail, password: PASSWORD },
+    data: { identifier: adminUsername, password: PASSWORD },
   });
   expect(login.ok()).toBeTruthy();
 
   const targetNickname = `玩家${stamp}`;
-  const targetEmail = `target_${stamp}@example.com`;
+  const targetUsername = `target_${stamp}`;
   const target = await request.post('/api/auth/register', {
-    data: { nickname: targetNickname, email: targetEmail, password: PASSWORD },
+    data: { nickname: targetNickname, username: targetUsername, password: PASSWORD },
   });
   expect(target.ok()).toBeTruthy();
 
@@ -106,7 +106,7 @@ test('管理员：列表/搜索/禁用（原因校验）/启用/强制下线/不
   const meAfter = await request.get('/api/auth/me');
   expect(meAfter.status()).toBe(401);
   const loginAfter = await request.post('/api/auth/login', {
-    data: { email: targetEmail, password: PASSWORD },
+    data: { identifier: targetUsername, password: PASSWORD },
   });
   expect(loginAfter.status()).toBe(401);
   expect((await loginAfter.json()).error.code).toBe('INVALID_CREDENTIALS');
@@ -116,7 +116,7 @@ test('管理员：列表/搜索/禁用（原因校验）/启用/强制下线/不
   await page.getByTestId('admin-confirm-submit').click();
   await expect(targetRow).toContainText('正常');
   const relogin = await request.post('/api/auth/login', {
-    data: { email: targetEmail, password: PASSWORD },
+    data: { identifier: targetUsername, password: PASSWORD },
   });
   expect(relogin.ok()).toBeTruthy();
 
