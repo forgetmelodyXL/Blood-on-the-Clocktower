@@ -1,9 +1,9 @@
 [Unit]
-Description=Blood on the Clocktower API (native, loopback only)
+Description=Blood on the Clocktower API (native, IP+port test mode)
 Documentation=file:///opt/botc/infra/native/README.md
 After=network-online.target
 Wants=network-online.target
-# 数据库在 1Panel 的容器里，随面板/容器启动；这里不声明依赖，失败由 Restart=always + /healthz 兜底
+# 数据库独立于本服务；这里不声明依赖，失败由 Restart=always + /healthz 兜底
 # 关掉启动频率限制，避免数据库短暂不可用后 systemd 放弃拉起
 StartLimitIntervalSec=0
 
@@ -13,10 +13,13 @@ User=botc
 Group=botc
 WorkingDirectory=/opt/botc/current/apps/api
 EnvironmentFile=/opt/botc/.env
-# .env 中的同名键会覆盖这里的默认值（PORT 即安装时自选的端口，EnvironmentFile 优先）
+# .env 中的同名键会覆盖这里的默认值（HOST/PORT 即安装时选择的监听地址与端口）
 Environment=NODE_ENV=production
-Environment=HOST=127.0.0.1
+Environment=HOST=0.0.0.0
 Environment=PORT=8080
+# data 目录需要可写（instance.json / setup-token）；ProtectSystem=strict 下必须显式放行
+ReadWritePaths=/opt/botc/data
+ReadOnlyPaths=/opt/botc/web
 # 约 1.1GB 可用内存：堆上限 448MB，配合 MemoryMax=768M 给 GC 留余量
 Environment=NODE_OPTIONS=--max-old-space-size=448
 ExecStart=/usr/local/bin/node /opt/botc/current/apps/api/dist/index.js

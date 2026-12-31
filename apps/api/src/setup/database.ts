@@ -178,7 +178,7 @@ async function createDatabase(
       reason: reason === 'permission' ? 'permission' : reason,
       message:
         reason === 'permission'
-          ? '该数据库用户没有建库权限，请在 1Panel 先创建数据库'
+          ? '该数据库用户没有建库权限：请先在数据库里建库，或给该账号授予 CREATEDB'
           : errorMessage(error),
     };
   } finally {

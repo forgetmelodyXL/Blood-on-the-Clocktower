@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# 数据库迁移 + 版本口径闸门
+# 数据库迁移 + 版本检查
 #
-# 版本口径：基准 PostgreSQL 16。非基准（如 1Panel 现有 18.7）必须先在独立库上
-#          跑完全量迁移 + 冒烟，拿到放行记录后才能迁移生产库。
+# 版本口径：支持 PostgreSQL 16–18，优先 18.x（现网 18.7）；低于 16 或高于 18 拒绝。
+#          --verify 在独立库上跑全量迁移 + 冒烟，作为升级/换库前的证据（不影响生产库）。
 #
 # 用法：
-#   sudo bash infra/native/migrate.sh                 # 迁移前检查 → 执行未应用迁移（幂等）
-#   sudo bash infra/native/migrate.sh --verify        # 非基准版本验证：临时库全量迁移 + 临时 API 冒烟 + 清理 + 写放行记录
+#   sudo bash infra/native/migrate.sh                 # 版本检查 → 执行未应用迁移（幂等）
+#   sudo bash infra/native/migrate.sh --verify        # 独立库全量迁移 + 临时 API 冒烟 + 清理
 #   sudo bash infra/native/migrate.sh --check         # 体检：版本/库/用户/编码/已应用/待应用（有待应用则退出码 3）
 #   sudo bash infra/native/migrate.sh --dry-run       # 只打印将执行的命令
 #
@@ -26,7 +26,7 @@ while (($# > 0)); do
     --dry-run) DRY_RUN=1 ;;
     --check) CHECK=1 ;;
     --verify) VERIFY=1 ;;
-    -h | --help) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "未知参数：$1" ;;
   esac
   shift
@@ -42,16 +42,15 @@ app_env
 require_cmd node
 
 # ---------------------------------------------------------------------------
-# --verify：非基准版本的独立库验证（不动生产库）
+# --verify：独立库验证（不动生产库；任何版本都可跑，作为升级/换库证据）
 # ---------------------------------------------------------------------------
 if ((VERIFY == 1)); then
   VERIFY_PORT="${BOTC_VERIFY_PORT:-18081}"
   require_cmd curl
-  SERVER_VERSION="$(pg_server_version)" || die "连不上数据库（检查 DATABASE_URL / PG 容器是否运行）"
+  SERVER_VERSION="$(pg_server_version)" || die "连不上数据库（检查 DATABASE_URL / PG 是否运行）"
   SERVER_MAJOR="${SERVER_VERSION%%.*}"
-  if [[ "${SERVER_MAJOR}" == "${PG_BASELINE_MAJOR}" ]]; then
-    log "PostgreSQL ${SERVER_VERSION} 是基准版本（${PG_BASELINE_MAJOR}），无需 --verify；放行记录不需要"
-    exit 0
+  if ! pg_major_supported "${SERVER_MAJOR}"; then
+    die "PostgreSQL ${SERVER_VERSION} 不在支持范围 ${PG_MIN_MAJOR}–${PG_MAX_MAJOR}，先换到受支持版本再验证"
   fi
   if ss -ltnH 2>/dev/null | awk '{print $4}' | grep -qE ":${VERIFY_PORT}\$"; then
     die "端口 ${VERIFY_PORT} 被占用，无法起临时 API（用 BOTC_VERIFY_PORT 换一个空闲端口）"
@@ -127,7 +126,7 @@ JS
   }
   trap cleanup_verify EXIT
 
-  log "非基准版本 PostgreSQL ${SERVER_VERSION}：在独立库 ${VERIFY_DB} 上验证（生产库不动）"
+  log "版本验证：PostgreSQL ${SERVER_VERSION}（支持范围 ${PG_MIN_MAJOR}–${PG_MAX_MAJOR}）：在独立库 ${VERIFY_DB} 上验证（生产库不动）"
   verify_db_action create ||
     die "无法创建临时库：给 ${PG_USER:-botc} 授予 CREATEDB（ALTER ROLE botc CREATEDB;）或临时用超级用户验证"
   VERIFY_DB_CREATED=1
@@ -203,16 +202,8 @@ JS
 
   cleanup_verify
   VERIFY_DB_CREATED=""
-  {
-    echo "major=${SERVER_MAJOR}"
-    echo "server=${SERVER_VERSION}"
-    echo "verified_at=$(date -Is)"
-    echo "verify_db=${VERIFY_DB}"
-    echo "verified_by=migrate.sh --verify"
-  } >"${PG_EXCEPTION_MARKER}"
-  chmod 600 "${PG_EXCEPTION_MARKER}"
-  log "验证通过：已写入放行记录 ${PG_EXCEPTION_MARKER}（server=${SERVER_VERSION}）"
-  log "注意：这是非基准版本，升级 PG 主/次版本后需重跑 --verify；升级前必须先 backup.sh"
+  log "验证通过：PostgreSQL ${SERVER_VERSION} 上全量迁移 + 冒烟均正常（独立库已清理，生产库未改动）"
+  log "建议：正式升级前先跑 backup.sh；换 PG 主版本时保留本输出作为兼容性证据"
   exit 0
 fi
 
@@ -262,9 +253,9 @@ JS
   rc=$?
   set -e
   if pg_baseline_ok; then
-    log "版本口径：基准 ${PG_BASELINE_MAJOR} 或已有放行记录（放行文件 ${PG_EXCEPTION_MARKER}）"
+    log "版本口径：PostgreSQL 主版本在支持范围 ${PG_MIN_MAJOR}–${PG_MAX_MAJOR}（优先 18.x）"
   else
-    log "版本口径：当前非基准版本且未放行 —— 迁移会被拦截，先执行 migrate.sh --verify"
+    log "版本口径：当前主版本不在 ${PG_MIN_MAJOR}–${PG_MAX_MAJOR} —— 迁移会被拦截，先换到受支持版本"
   fi
   log "体检退出码：${rc}（0=已是最新，3=有待应用迁移，其它=连接或查询失败）"
   exit "${rc}"

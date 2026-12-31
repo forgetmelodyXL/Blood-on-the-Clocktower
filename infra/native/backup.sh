@@ -12,7 +12,7 @@
 #
 # 说明：
 #   - 不停止 API，pg_dump 是事务一致快照；
-#   - 复用 1Panel 已有 PostgreSQL：优先进容器调用 pg_dump，避免宿主机客户端版本不匹配；
+#   - 优先在容器内调用 pg_dump（若有容器），否则用宿主机客户端，避免版本不匹配；
 #   - 目录默认 /var/backups/botc（700），文件 600；含口令哈希的 globals 也在其中。
 # 建议 crontab（每日 03:10）：
 #   10 3 * * * /usr/bin/bash /opt/botc/infra/native/backup.sh >> /var/log/botc-backup.log 2>&1
@@ -41,7 +41,7 @@ require_env_file
 require_cmd node
 pg_prepare
 pg_guard_client_version
-pg_server_version >/dev/null || die "连不上数据库：检查 DATABASE_URL 与 1Panel PostgreSQL 容器状态"
+pg_server_version >/dev/null || die "连不上数据库：检查 DATABASE_URL 与 PostgreSQL 状态"
 
 BACKUP_DIR="$(env_get BACKUP_DIR "${DEFAULT_BACKUP_DIR}")"
 KEEP_DAYS="${KEEP_DAYS:-$(env_get BACKUP_KEEP_DAYS 14)}"

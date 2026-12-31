@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# 原生部署（systemd + 1Panel OpenResty + 现有 PostgreSQL）公共函数库
+# 原生部署（systemd + 本机 PostgreSQL）公共函数库
 # 由同目录脚本 source，不直接执行；不在此处 set -e（由调用方决定）。
 #
-# 所有路径都可用 BOTC_* 环境变量覆盖，默认值即生产约定：
-#   APP_DIR=/opt/botc  APP_USER=botc  SERVICE=botc-api  WEB_ROOT=/opt/1panel/www/sites/<域名>/index
+# 所有路径都可用 BOTC_* 环境变量覆盖，默认值即约定：
+#   APP_DIR=/opt/botc  APP_USER=botc  SERVICE=botc-api  WEB_ROOT=/opt/botc/web
 # ---------------------------------------------------------------------------
 # shellcheck shell=bash
 
@@ -185,7 +185,7 @@ validate_env() {
   fi
   [[ ${#secret} -ge 32 ]] || problems+=("SESSION_SECRET 至少 32 字符（openssl rand -hex 32）")
   [[ "${secret}" != *CHANGE_ME* ]] || problems+=("SESSION_SECRET 仍是示例值")
-  # PUBLIC_ORIGIN 可为空（按反代 Host 推导），填了才校验格式
+  # PUBLIC_ORIGIN 可为空（按请求 Host 推导），填了才校验格式
   if [[ -n "${origin}" ]]; then
     [[ "${origin}" == http://* || "${origin}" == https://* ]] || problems+=("PUBLIC_ORIGIN 必须带协议，如 https://botc.example.com")
     [[ "${origin}" != */ ]] || problems+=("PUBLIC_ORIGIN 不能以 / 结尾")
@@ -208,6 +208,18 @@ valid_port() {
   [[ "$1" =~ ^[0-9]{1,5}$ ]] || return 1
   local n=$((10#$1))
   ((n >= 1024 && n <= 65535))
+}
+
+# 监听地址只接受 IPv4 字面量：0.0.0.0（测试模式）/ 127.0.0.1（仅回环）/ 具体网卡地址
+valid_host() {
+  local h="$1" a b c d part
+  IFS=. read -r a b c d <<<"${h}"
+  [[ -n "${a}" && -n "${b}" && -n "${c}" && -n "${d}" ]] || return 1
+  [[ "${h}" == "${a}.${b}.${c}.${d}" ]] || return 1
+  for part in "${a}" "${b}" "${c}" "${d}"; do
+    [[ "${part}" =~ ^[0-9]{1,3}$ ]] || return 1
+    ((10#${part} <= 255)) || return 1
+  done
 }
 
 api_port() {
@@ -238,18 +250,6 @@ port_conflict() {
     return 1
   fi
   return 0
-}
-
-# 把 1panel-site.conf 模板里的 @API_PORT@ / @WEB_ROOT@ 换成实际值，生成可直接粘贴的站点配置
-render_1panel_conf() { # <输出文件> [站点根]
-  local out="$1" root="${2:-}" tpl="${NATIVE_DIR}/1panel-site.conf" port
-  [[ -f "${tpl}" ]] || die "缺少 1Panel 配置模板：${tpl}"
-  port="$(api_port)"
-  root="${root:-$(web_root)}"
-  root="${root:-/opt/1panel/www/sites/botc.example.com/index}"
-  sed -e "s#@API_PORT@#${port}#g" -e "s#@WEB_ROOT@#${root}#g" "${tpl}" >"${out}"
-  chmod 644 "${out}"
-  log "已生成 1Panel 反代配置：${out}（upstream 127.0.0.1:${port}）"
 }
 
 # ---- 并发锁 ----
@@ -507,19 +507,21 @@ wait_healthy() {
   return 1
 }
 
-# ---- 静态资源同步到 1Panel 站点根（v1.23：root 同步，644/755，botc 与 1Panel 只读） ----
+# ---- 静态资源目录（v1.24：测试模式下由 API 同端口托管，默认 ${APP_DIR}/web） ----
 web_root() {
-  env_get WEB_ROOT ""
+  local root
+  root="$(env_get WEB_ROOT "")"
+  printf '%s' "${root:-${APP_DIR}/web}"
 }
 
 sync_static() {
   local root tmp f base item name
   root="$(web_root)"
   [[ -n "${root}" ]] || {
-    warn "WEB_ROOT 未配置，跳过静态资源同步（1Panel 站点根需指向本脚本的同步目标）"
+    warn "WEB_ROOT 未配置，跳过静态资源同步"
     return 0
   }
-  [[ -d "${root}" ]] || die "WEB_ROOT 不存在：${root}（先在 1Panel 建静态站点）"
+  mkdir -p "${root}"
   [[ -f "${WEB_DIST}/index.html" ]] || die "缺少 ${WEB_DIST}/index.html（先构建）"
   log "同步静态资源 → ${root}（root:root 644/755）"
 
@@ -562,7 +564,7 @@ unit_installed() {
 }
 
 service_active() {
-  command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "${SERVICE}"
+  command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "${SERVICE}" 2>/dev/null
 }
 
 restart_service() {
@@ -588,6 +590,8 @@ wait_http() {
 local_health_url() {
   local host
   host="$(env_get HOST 127.0.0.1)"
+  # 监听 0.0.0.0/:: 时用回环地址自检
+  [[ "${host}" == "0.0.0.0" || "${host}" == "::" || -z "${host}" ]] && host="127.0.0.1"
   printf 'http://%s:%s/healthz' "${host}" "$(api_port)"
 }
 
@@ -652,7 +656,7 @@ ensure_node_pnpm() {
   install_pnpm
 }
 
-# 探测 1Panel 里的 PostgreSQL 容器（复用现有实例，不新建容器）
+# 探测本机容器里的 PostgreSQL（复用现有实例，不新建容器）
 detect_pg_container() {
   local configured
   configured="$(env_get PG_CONTAINER "")"
@@ -710,7 +714,7 @@ pg_prepare() {
   for tool in pg_dump pg_restore psql; do
     command -v "${tool}" >/dev/null 2>&1 || {
       die "既找不到 PostgreSQL 容器（PG_CONTAINER 或 docker ps），也没有宿主机的 ${tool}。
-  方案一：在 .env 里指定 1Panel 的 PostgreSQL 容器名（docker ps 可查），脚本用 docker exec 调用容器内工具；
+  方案一：在 .env 里指定 PostgreSQL 容器名（docker ps 可查），脚本用 docker exec 调用容器内工具；
   方案二：安装 PostgreSQL 18 客户端，如 apt install postgresql-client-18（PGDG 源）。"
     }
   done
@@ -759,45 +763,42 @@ pg_guard_client_version() {
   client_major="$(pg_dump --version | awk '{print $3}' | cut -d. -f1)"
   if ((client_major < ${server%%.*})); then
     die "宿主机 pg_dump ${client_major} 低于服务端 ${server}，pg_dump 会拒绝执行。
-  改用容器内客户端：在 .env 设 PG_CONTAINER=<1Panel PG 容器名>，或升级 postgresql-client。"
+  改用容器内客户端：在 .env 设 PG_CONTAINER=<PG 容器名>，或升级 postgresql-client。"
   fi
 }
 
 # ---------------------------------------------------------------------------
-# 数据库版本口径（v2 补充）：
-#   基准 = PostgreSQL 16（CI、镜像、本地便携库都是 16）。
-#   非基准（如 1Panel 现有 18.7）只有在独立库上跑完"全量迁移 + 冒烟"并通过后，
-#   才允许作为 R1 生产库；放行证据写到 ${PG_EXCEPTION_MARKER}。
-#   迁移前必须过这道闸，未放行一律失败即停。
+# 数据库版本口径（v1.24）：
+#   支持范围 = PostgreSQL 16–18，优先 18.7（用户服务器现网版本）。
+#   PG16 保留为最低兼容版本/备选（CI 与本地便携库仍是 16）。
+#   低于 16 或高于 18 一律拒绝（未验证的版本不猜兼容性）。
+#   migrate.sh --verify 仍可随时在独立库上跑全量迁移 + 冒烟，作为升级前的证据。
 # ---------------------------------------------------------------------------
-PG_BASELINE_MAJOR="${BOTC_PG_BASELINE_MAJOR:-16}"
-PG_EXCEPTION_MARKER="${APP_DIR}/.pg-baseline-exception"
+PG_MIN_MAJOR="${BOTC_PG_MIN_MAJOR:-16}"
+PG_MAX_MAJOR="${BOTC_PG_MAX_MAJOR:-18}"
+
+pg_major_supported() {
+  local major="$1"
+  [[ "${major}" =~ ^[0-9]+$ ]] || return 1
+  ((major >= PG_MIN_MAJOR && major <= PG_MAX_MAJOR))
+}
 
 pg_baseline_ok() {
-  local version major
+  local version
   version="$(pg_server_version 2>/dev/null)" || return 2
-  major="${version%%.*}"
-  [[ "${major}" == "${PG_BASELINE_MAJOR}" ]] && return 0
-  [[ -f "${PG_EXCEPTION_MARKER}" ]] && grep -qx "major=${major}" "${PG_EXCEPTION_MARKER}" && return 0
-  return 1
+  pg_major_supported "${version%%.*}"
 }
 
 pg_baseline_gate() {
-  local version major verified_at
-  version="$(pg_server_version)" || die "迁移前检查失败：连不上数据库（检查 DATABASE_URL / PG 容器状态）"
+  local version major
+  version="$(pg_server_version)" || die "迁移前检查失败：连不上数据库（检查 DATABASE_URL / PG 状态）"
   major="${version%%.*}"
-  if [[ "${major}" == "${PG_BASELINE_MAJOR}" ]]; then
-    log "迁移前检查：PostgreSQL ${version}（基准版本，放行）"
+  if pg_major_supported "${major}"; then
+    log "迁移前检查：PostgreSQL ${version}（支持范围 ${PG_MIN_MAJOR}–${PG_MAX_MAJOR}，放行）"
     return 0
   fi
-  verified_at="$(grep -m1 '^verified_at=' "${PG_EXCEPTION_MARKER}" 2>/dev/null || true)"
-  verified_at="${verified_at#verified_at=}"
-  if [[ -f "${PG_EXCEPTION_MARKER}" ]] && grep -qx "major=${major}" "${PG_EXCEPTION_MARKER}"; then
-    log "迁移前检查：PostgreSQL ${version} 非基准版本，已通过兼容性验证（${verified_at:-时间未知}），放行"
-    return 0
-  fi
-  die "迁移前检查失败：当前 PostgreSQL ${version}，基准是 ${PG_BASELINE_MAJOR}，且没有 ${major} 的兼容性放行记录。
-  非基准版本必须先验证（在独立库上全量迁移 + 冒烟，不动生产库）：
+  die "迁移前检查失败：当前 PostgreSQL ${version}，支持范围是 ${PG_MIN_MAJOR}–${PG_MAX_MAJOR}（优先 18.x）。
+  需要换库或先在独立库上验证：
     sudo bash ${NATIVE_DIR}/migrate.sh --verify
-  验证不通过时改用原生 PostgreSQL 16（PGDG apt，端口 55433，不动现有 18 实例），见 README §10。"
+  验证不通过时改用受支持的 PostgreSQL 18.x（或最低兼容的 16），见 README §9。"
 }
