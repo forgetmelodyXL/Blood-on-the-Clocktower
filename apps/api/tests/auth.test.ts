@@ -3,6 +3,8 @@ import { buildServer, type BuiltServer } from '../src/server';
 import { startTestDatabase, type TestDatabase } from './helpers/database';
 import { cookieOf, registerAccount, TEST_PASSWORD } from './helpers/auth';
 import { hashPassword, hashStats } from '../src/auth/password';
+import { SessionService } from '../src/auth/session';
+import { SessionRepository } from '../src/db/sessions';
 import { isOriginAllowed, parseOrigins } from '../src/auth/origin';
 
 let db: TestDatabase;
@@ -23,9 +25,20 @@ afterAll(async () => {
   delete process.env.AUTH_REGISTER_RATE_LIMIT;
 });
 
+function registerPayload(nickname: string, username: string, password = TEST_PASSWORD) {
+  return { nickname, username, password };
+}
+
+function loginPayload(identifier: string, password = TEST_PASSWORD) {
+  return { identifier, password };
+}
+
 describe('账号注册与登录（§2.15.11）', () => {
-  it('注册返回一次性恢复码，库里只存 argon2id 哈希；认证接口只回掩码邮箱', async () => {
-    const account = await registerAccount(server.app, 'alice');
+  it('注册只需昵称/用户名/密码；恢复码只出现一次，库里只存 argon2id 哈希', async () => {
+    const account = await registerAccount(server.app, 'alice', {
+      username: 'Alice_01',
+      exactNickname: true,
+    });
     expect(account.recoveryCode).toMatch(/^[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}$/);
 
     const me = await server.app.inject({
@@ -34,61 +47,133 @@ describe('账号注册与登录（§2.15.11）', () => {
       headers: { cookie: account.cookie },
     });
     const body = me.json<{
-      user: { kind: string; nickname: string; email: string; emailVerified: boolean };
-      needsEmail: boolean;
+      user: { kind: string; nickname: string; username: string; email: string | null };
     }>();
     expect(body.user).toMatchObject({
       kind: 'account',
       nickname: 'alice',
-      email: 'a***@example.com',
-      emailVerified: false,
+      username: 'alice_01',
+      email: null,
     });
-    expect(body.user.email).not.toContain('alice@');
-    expect(body.needsEmail).toBe(false);
 
     const row = await db.pool.query<{ password_hash: string; recovery_code_hash: string }>(
-      'SELECT password_hash, recovery_code_hash FROM users WHERE lower(email) = $1',
-      ['alice@example.com'],
+      'SELECT password_hash, recovery_code_hash FROM users WHERE lower(username) = $1',
+      ['alice_01'],
     );
     expect(row.rows[0]?.password_hash).toMatch(/^\$argon2id\$/);
     expect(row.rows[0]?.password_hash).not.toContain(TEST_PASSWORD);
     expect(row.rows[0]?.recovery_code_hash).toMatch(/^\$argon2id\$/);
   });
 
-  it('昵称重复（大小写不敏感）、邮箱重复（大小写不敏感）与弱密码被拒', async () => {
+  it('昵称与用户名分别唯一：昵称大小写不敏感，用户名大小写不敏感', async () => {
+    const first = await registerAccount(server.app, 'Unique_Nick', {
+      username: 'unique_login',
+      exactNickname: true,
+    });
     const duplicateNickname = await server.app.inject({
       method: 'POST',
       url: '/api/auth/register',
-      payload: { nickname: 'ALICE', email: 'other@example.com', password: TEST_PASSWORD },
+      payload: registerPayload('unique_nick', 'another_login'),
     });
     expect(duplicateNickname.statusCode).toBe(409);
     expect(duplicateNickname.json<{ error: { code: string } }>().error.code).toBe('NICKNAME_TAKEN');
 
-    const duplicateEmail = await server.app.inject({
+    const duplicateUsername = await server.app.inject({
       method: 'POST',
       url: '/api/auth/register',
-      payload: { nickname: 'alice_two', email: 'Alice@Example.COM', password: TEST_PASSWORD },
+      payload: registerPayload('另一个昵称', 'UNIQUE_LOGIN'),
     });
-    expect(duplicateEmail.statusCode).toBe(409);
-    expect(duplicateEmail.json<{ error: { code: string } }>().error.code).toBe('EMAIL_TAKEN');
-
-    const weak = await server.app.inject({
-      method: 'POST',
-      url: '/api/auth/register',
-      payload: { nickname: 'weak_user', email: 'weak@example.com', password: '123456' },
-    });
-    expect(weak.statusCode).toBe(400);
-    expect(weak.json<{ error: { code: string } }>().error.code).toBe('WEAK_PASSWORD');
+    expect(duplicateUsername.statusCode).toBe(409);
+    expect(duplicateUsername.json<{ error: { code: string } }>().error.code).toBe('USERNAME_TAKEN');
+    expect(first.username).toBe('unique_login');
   });
 
-  it('邮箱大小写视为同一账号，可用任意大小写登录', async () => {
-    const login = await server.app.inject({
+  it('用户名规则：格式、长度、保留词与弱密码', async () => {
+    const invalid = [
+      'ab', // 太短
+      '1alice', // 不是字母开头
+      'alice-01', // 非法符号
+      'alice 01', // 空格
+      'a'.repeat(21), // 太长
+    ];
+    for (const username of invalid) {
+      const response = await server.app.inject({
+        method: 'POST',
+        url: '/api/auth/register',
+        payload: registerPayload(`bad_${username.slice(0, 6)}`, username),
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json<{ error: { code: string } }>().error.code).toBe('INVALID_USERNAME');
+    }
+
+    const reserved = await server.app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: registerPayload('官方人员', 'Admin'),
+    });
+    expect(reserved.statusCode).toBe(400);
+    expect(reserved.json<{ error: { code: string } }>().error.code).toBe('INVALID_USERNAME');
+
+    const short = await server.app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: registerPayload('弱密码一', 'weak_one', 'short1'),
+    });
+    expect(short.statusCode).toBe(400);
+    expect(short.json<{ error: { code: string } }>().error.code).toBe('WEAK_PASSWORD');
+
+    const noDigit = await server.app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: registerPayload('弱密码二', 'weak_two', 'onlylettershere'),
+    });
+    expect(noDigit.statusCode).toBe(400);
+    expect(noDigit.json<{ error: { code: string } }>().error.code).toBe('WEAK_PASSWORD');
+
+    const containsName = await server.app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: registerPayload('弱密码三', 'weak_three', 'weak_three-pass-1'),
+    });
+    expect(containsName.statusCode).toBe(400);
+    expect(containsName.json<{ error: { code: string } }>().error.code).toBe('WEAK_PASSWORD');
+  });
+
+  it('用户名大小写不敏感可用于登录；绑定邮箱后才支持邮箱登录', async () => {
+    const account = await registerAccount(server.app, '登录名', {
+      username: 'Login_Case',
+      exactNickname: true,
+    });
+    const byUsername = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: '  ALICE@EXAMPLE.COM ', password: TEST_PASSWORD },
+      payload: loginPayload('  LOGIN_CASE '),
     });
-    expect(login.statusCode).toBe(200);
-    expect(login.json<{ user: { email: string } }>().user.email).toBe('a***@example.com');
+    expect(byUsername.statusCode).toBe(200);
+    expect(byUsername.json<{ user: { username: string } }>().user.username).toBe('login_case');
+
+    const beforeBind = await server.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: loginPayload('login-case@example.com'),
+    });
+    expect(beforeBind.statusCode).toBe(401);
+
+    const bound = await server.app.inject({
+      method: 'POST',
+      url: '/api/auth/bind-email',
+      headers: { cookie: account.cookie },
+      payload: { email: 'Login-Case@Example.COM', currentPassword: TEST_PASSWORD },
+    });
+    expect(bound.statusCode).toBe(200);
+    expect(bound.json<{ user: { email: string } }>().user.email).toBe('l***@example.com');
+
+    const byEmail = await server.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: loginPayload('LOGIN-CASE@example.com'),
+    });
+    expect(byEmail.statusCode).toBe(200);
   });
 
   it('不存在账号与密码错误返回同一个码，且都跑了一次真实哈希', async () => {
@@ -96,12 +181,12 @@ describe('账号注册与登录（§2.15.11）', () => {
     const missing = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: 'nobody@example.com', password: 'whatever-1234' },
+      payload: loginPayload('nobody_here', 'whatever-1234'),
     });
     const wrong = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: 'alice@example.com', password: 'wrong-password-1' },
+      payload: loginPayload('alice_01', 'wrong-password-1'),
     });
     expect(missing.statusCode).toBe(401);
     expect(wrong.statusCode).toBe(401);
@@ -117,31 +202,31 @@ describe('账号注册与登录（§2.15.11）', () => {
       await server.app.inject({
         method: 'POST',
         url: '/api/auth/login',
-        payload: { email: bob.email, password: `bad-password-${i}` },
+        payload: loginPayload(bob.username, `bad-password-${i}`),
       });
     }
     const locked = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: bob.email, password: TEST_PASSWORD },
+      payload: loginPayload(bob.username),
     });
     expect(locked.statusCode).toBe(401);
     expect(locked.json<{ error: { code: string } }>().error.code).toBe('INVALID_CREDENTIALS');
 
     const row = await db.pool.query<{ locked_until: Date | null }>(
-      'SELECT locked_until FROM users WHERE lower(email) = $1',
-      [bob.email],
+      'SELECT locked_until FROM users WHERE lower(username) = $1',
+      [bob.username],
     );
     expect(row.rows[0]?.locked_until).not.toBeNull();
 
     // 解除锁定后才能登录（模拟 15 分钟过去）。
-    await db.pool.query('UPDATE users SET locked_until = NULL WHERE lower(email) = $1', [
-      bob.email,
+    await db.pool.query('UPDATE users SET locked_until = NULL WHERE lower(username) = $1', [
+      bob.username,
     ]);
     const ok = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: bob.email, password: TEST_PASSWORD },
+      payload: loginPayload(bob.username),
     });
     expect(ok.statusCode).toBe(200);
   });
@@ -151,7 +236,7 @@ describe('账号注册与登录（§2.15.11）', () => {
     const second = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: account.email, password: TEST_PASSWORD },
+      payload: loginPayload(account.username),
     });
     const secondCookie = cookieOf(second.headers);
 
@@ -180,13 +265,13 @@ describe('账号注册与登录（§2.15.11）', () => {
     expect(afterAll.statusCode).toBe(401);
   });
 
-  it('恢复码改密：旧会话全失效、恢复码轮换、旧恢复码不可再用', async () => {
+  it('恢复码改密：可用用户名找回，旧会话全失效、恢复码轮换、旧码不可再用', async () => {
     const account = await registerAccount(server.app, 'dave');
     const recovered = await server.app.inject({
       method: 'POST',
       url: '/api/auth/recover',
       payload: {
-        email: account.email.toUpperCase(),
+        identifier: account.username.toUpperCase(),
         recoveryCode: account.recoveryCode,
         password: 'brand-new-pass-1',
       },
@@ -206,7 +291,7 @@ describe('账号注册与登录（§2.15.11）', () => {
       method: 'POST',
       url: '/api/auth/recover',
       payload: {
-        email: account.email,
+        identifier: account.username,
         recoveryCode: account.recoveryCode,
         password: 'another-pass-123',
       },
@@ -217,98 +302,133 @@ describe('账号注册与登录（§2.15.11）', () => {
     const login = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: account.email, password: 'brand-new-pass-1' },
+      payload: loginPayload(account.username, 'brand-new-pass-1'),
     });
     expect(login.statusCode).toBe(200);
   });
+});
 
-  it('游客不能建房；升级后座位与历史保留，旧会话作废', async () => {
-    const guest = await server.app.inject({
+describe('取消访客（D29 修订）', () => {
+  it('/api/session 与 /api/auth/upgrade 已移除；匿名建房/入座/旁观一律 401', async () => {
+    const session = await server.app.inject({
       method: 'POST',
       url: '/api/session',
       payload: { nickname: '游客甲' },
     });
-    const guestCookie = cookieOf(guest.headers);
+    expect(session.statusCode).toBe(404);
 
-    const denied = await server.app.inject({
+    const upgrade = await server.app.inject({
       method: 'POST',
-      url: '/api/games',
-      headers: { cookie: guestCookie },
-      payload: { nickname: '游客甲' },
+      url: '/api/auth/upgrade',
+      payload: registerPayload('游客甲', 'guest_up'),
     });
-    expect(denied.statusCode).toBe(403);
-    expect(denied.json<{ error: { code: string } }>().error.code).toBe('AUTH_FORBIDDEN');
+    expect(upgrade.statusCode).toBe(404);
 
-    // 游客可以加入别人的房间并占座（游客保留的玩法）。
-    const host = await registerAccount(server.app, 'host_erin');
+    const create = await server.app.inject({ method: 'POST', url: '/api/games', payload: {} });
+    expect(create.statusCode).toBe(401);
+    expect(create.json<{ error: { code: string } }>().error.code).toBe('AUTH_REQUIRED');
+
+    const host = await registerAccount(server.app, 'guestless_host');
     const created = await server.app.inject({
       method: 'POST',
       url: '/api/games',
       headers: { cookie: host.cookie },
-      payload: { nickname: 'host_erin' },
+      payload: {},
     });
-    const { roomCode, gameId } = created.json<{ roomCode: string; gameId: string }>();
-    const joined = await server.app.inject({
+    const { gameId, roomCode } = created.json<{ gameId: string; roomCode: string }>();
+
+    for (const as of ['seat', 'spectator'] as const) {
+      const anonymous = await server.app.inject({
+        method: 'POST',
+        url: `/api/rooms/${gameId}/join`,
+        payload: { as },
+      });
+      expect(anonymous.statusCode).toBe(401);
+      expect(anonymous.json<{ error: { code: string } }>().error.code).toBe('AUTH_REQUIRED');
+    }
+
+    const byCode = await server.app.inject({
       method: 'POST',
       url: `/api/games/${roomCode}/join`,
-      headers: { cookie: guestCookie },
-      payload: { nickname: '游客甲' },
     });
-    expect(joined.statusCode).toBe(200);
-    await server.app.inject({
+    expect(byCode.statusCode).toBe(401);
+  });
+
+  it('已有 guest 历史数据保留：说书人仍能在座位与日志里看到旧游客昵称', async () => {
+    const st = await registerAccount(server.app, 'legacy_guest_st');
+    const created = await server.app.inject({
       method: 'POST',
-      url: `/api/games/${gameId}/seat`,
-      headers: { cookie: guestCookie },
-      payload: { seat: 1 },
+      url: '/api/games',
+      headers: { cookie: st.cookie },
+      payload: {},
     });
-    const seated = await db.pool.query<{ user_id: string | null }>(
-      'SELECT user_id FROM seats WHERE game_id = $1 AND idx = 1',
+    const { gameId } = created.json<{ gameId: string }>();
+
+    await db.pool.query(
+      `INSERT INTO users (id, nickname, kind) VALUES ('legacy-guest-1', '老游客', 'guest')`,
+    );
+    await db.pool.query(
+      `INSERT INTO seats (game_id, idx, user_id, nickname, alive, ghost_vote_used, alignment)
+       VALUES ($1, 1, 'legacy-guest-1', '老游客', true, false, 'good')
+       ON CONFLICT (game_id, idx) DO UPDATE
+         SET user_id = EXCLUDED.user_id, nickname = EXCLUDED.nickname`,
       [gameId],
     );
-    const guestUserId = seated.rows[0]?.user_id;
-    expect(guestUserId).toBeTruthy();
-
-    const upgraded = await server.app.inject({
-      method: 'POST',
-      url: '/api/auth/upgrade',
-      headers: { cookie: guestCookie },
-      payload: {
-        nickname: '游客甲账号',
-        email: 'guest-upgraded@example.com',
-        password: 'guest-new-pass-1',
-      },
-    });
-    expect(upgraded.statusCode).toBe(200);
-    const upgradedCookie = cookieOf(upgraded.headers);
-    expect(upgradedCookie).not.toBe(guestCookie);
-
-    // 同一行升级：座位引用与历史对局都还在。
-    const after = await db.pool.query<{ user_id: string | null }>(
-      'SELECT user_id FROM seats WHERE game_id = $1 AND idx = 1',
-      [gameId],
+    // 对局状态由事件回放恢复：补一条旧游客就座事件，模拟历史数据。
+    await db.pool.query(
+      `INSERT INTO events (game_id, seq, type, payload, actor_user_id, visibility, at)
+       SELECT $1, COALESCE(MAX(seq), 0) + 1, 'SeatTaken',
+              '{"seat":1,"nickname":"老游客"}'::jsonb, 'legacy-guest-1', 'public', $2
+         FROM events WHERE game_id = $1`,
+      [gameId, Date.now()],
     );
-    expect(after.rows[0]?.user_id).toBe(guestUserId);
-    const me = await server.app.inject({
-      method: 'GET',
-      url: '/api/auth/me',
-      headers: { cookie: upgradedCookie },
-    });
-    const meBody = me.json<{ user: { kind: string; email: string } }>();
-    expect(meBody.user.kind).toBe('account');
-    expect(meBody.user.email).toBe('g***@example.com');
 
-    const oldSession = await server.app.inject({
-      method: 'GET',
-      url: '/api/auth/me',
-      headers: { cookie: guestCookie },
-    });
-    expect(oldSession.statusCode).toBe(401);
+    // 新进程/新实例从库里恢复，确认历史数据仍按原样投影给说书人。
+    const reloaded = await buildServer({ pool: db.pool });
+    await reloaded.app.ready();
+    try {
+      const view = await reloaded.app.inject({
+        method: 'GET',
+        url: `/api/games/${gameId}/view`,
+        headers: { cookie: st.cookie },
+      });
+      expect(view.statusCode).toBe(200);
+      const seat = view
+        .json<{ view: { seats: Array<{ index: number; nickname: string | null }> } }>()
+        .view.seats.find((item) => item.index === 1);
+      expect(seat?.nickname).toBe('老游客');
+
+      const log = await reloaded.app.inject({
+        method: 'GET',
+        url: `/api/games/${gameId}/log?limit=50`,
+        headers: { cookie: st.cookie },
+      });
+      expect(log.statusCode).toBe(200);
+      expect(
+        log.json<{ seats: Array<{ seat: number; nickname: string }> }>().seats[0]?.nickname,
+      ).toBe('老游客');
+
+      // 旧游客会话（即便库里还在）也不再算登录态。
+      const issued = await new SessionService(new SessionRepository(db.pool)).issueSession(
+        'legacy-guest-1',
+      );
+      const guestSession = await reloaded.app.inject({
+        method: 'GET',
+        url: '/api/auth/me',
+        headers: { cookie: `botc_sid=${issued.token}` },
+      });
+      expect(guestSession.statusCode).toBe(401);
+    } finally {
+      await reloaded.app.close();
+    }
   });
 });
 
 describe('玩家主页与设备（§2.15.13）', () => {
-  it('邮箱不可改：PATCH 带 email 返回 UNKNOWN_FIELD；昵称可改且旧昵称释放', async () => {
-    const first = await registerAccount(server.app, 'profile_a');
+  it('用户名只读；昵称可改且旧昵称释放；邮箱仍需走绑定接口', async () => {
+    const first = await registerAccount(server.app, 'profile_a', {
+      username: 'profile_a_login',
+    });
     const second = await registerAccount(server.app, 'profile_b');
 
     const withEmail = await server.app.inject({
@@ -320,11 +440,20 @@ describe('玩家主页与设备（§2.15.13）', () => {
     expect(withEmail.statusCode).toBe(400);
     expect(withEmail.json<{ error: { code: string } }>().error.code).toBe('UNKNOWN_FIELD');
 
+    const withUsername = await server.app.inject({
+      method: 'PATCH',
+      url: '/api/me/profile',
+      headers: { cookie: first.cookie },
+      payload: { username: 'renamed_login' },
+    });
+    expect(withUsername.statusCode).toBe(400);
+    expect(withUsername.json<{ error: { code: string } }>().error.code).toBe('UNKNOWN_FIELD');
+
     const duplicate = await server.app.inject({
       method: 'PATCH',
       url: '/api/me/profile',
       headers: { cookie: second.cookie },
-      payload: { nickname: 'profile_a' },
+      payload: { nickname: first.nickname },
     });
     expect(duplicate.statusCode).toBe(409);
     expect(duplicate.json<{ error: { code: string } }>().error.code).toBe('NICKNAME_TAKEN');
@@ -336,31 +465,93 @@ describe('玩家主页与设备（§2.15.13）', () => {
       payload: { nickname: 'profile_a2' },
     });
     expect(renamed.statusCode).toBe(200);
-    const renamedBody = renamed.json<{ user: { nickname: string; email: string } }>();
+    const renamedBody = renamed.json<{ user: { nickname: string; username: string } }>();
     expect(renamedBody.user.nickname).toBe('profile_a2');
-    expect(renamedBody.user.email).toBe('p***@example.com');
+    expect(renamedBody.user.username).toBe('profile_a_login');
 
-    // 旧昵称释放后可以被新账号注册（邮箱不同）。
+    // 旧昵称释放后可以被新账号注册（用户名不同）。
     const reuse = await server.app.inject({
       method: 'POST',
       url: '/api/auth/register',
-      payload: {
-        nickname: 'profile_a',
-        email: 'profile-a-reuse@example.com',
-        password: TEST_PASSWORD,
-      },
+      payload: registerPayload(first.nickname, 'profile_a_login_2'),
     });
     expect(reuse.statusCode).toBe(200);
   });
 
-  it('改密保留当前会话、作废其他设备；旧密码不可再用', async () => {
-    const account = await registerAccount(server.app, 'pwd_user');
+  it('绑定邮箱：错密码 401、格式错误 400、重复 409、成功后不可自行换绑', async () => {
+    const owner = await registerAccount(server.app, 'bind_owner');
+    const other = await registerAccount(server.app, 'bind_other', {
+      email: 'taken@example.com',
+    });
+
+    const invalid = await server.app.inject({
+      method: 'POST',
+      url: '/api/auth/bind-email',
+      headers: { cookie: owner.cookie },
+      payload: { email: 'not-an-email', currentPassword: TEST_PASSWORD },
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json<{ error: { code: string } }>().error.code).toBe('INVALID_EMAIL');
+
+    const wrongPassword = await server.app.inject({
+      method: 'POST',
+      url: '/api/auth/bind-email',
+      headers: { cookie: owner.cookie },
+      payload: { email: 'owner@example.com', currentPassword: 'not-my-password' },
+    });
+    expect(wrongPassword.statusCode).toBe(401);
+    expect(wrongPassword.json<{ error: { code: string } }>().error.code).toBe(
+      'INVALID_CREDENTIALS',
+    );
+
+    const taken = await server.app.inject({
+      method: 'POST',
+      url: '/api/auth/bind-email',
+      headers: { cookie: owner.cookie },
+      payload: { email: 'TAKEN@example.com', currentPassword: TEST_PASSWORD },
+    });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json<{ error: { code: string } }>().error.code).toBe('EMAIL_TAKEN');
+
+    const bound = await server.app.inject({
+      method: 'POST',
+      url: '/api/auth/bind-email',
+      headers: { cookie: owner.cookie },
+      payload: { email: 'Owner@Example.com', currentPassword: TEST_PASSWORD },
+    });
+    expect(bound.statusCode).toBe(200);
+    expect(bound.json<{ user: { email: string } }>().user.email).toBe('o***@example.com');
+
+    const again = await server.app.inject({
+      method: 'POST',
+      url: '/api/auth/bind-email',
+      headers: { cookie: owner.cookie },
+      payload: { email: 'another@example.com', currentPassword: TEST_PASSWORD },
+    });
+    expect(again.statusCode).toBe(409);
+    expect(again.json<{ error: { code: string } }>().error.code).toBe('EMAIL_ALREADY_BOUND');
+    expect(other.email).toBe('taken@example.com');
+  });
+
+  it('改密保留当前会话、作废其他设备；新密码不能包含用户名', async () => {
+    const account = await registerAccount(server.app, 'pwd_user', {
+      username: 'pwd_user_login',
+    });
     const second = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: account.email, password: TEST_PASSWORD },
+      payload: loginPayload(account.username),
     });
     const secondCookie = cookieOf(second.headers);
+
+    const weak = await server.app.inject({
+      method: 'POST',
+      url: '/api/me/password',
+      headers: { cookie: account.cookie },
+      payload: { currentPassword: TEST_PASSWORD, newPassword: 'pwd_user_login-1' },
+    });
+    expect(weak.statusCode).toBe(400);
+    expect(weak.json<{ error: { code: string } }>().error.code).toBe('WEAK_PASSWORD');
 
     const changed = await server.app.inject({
       method: 'POST',
@@ -388,13 +579,13 @@ describe('玩家主页与设备（§2.15.13）', () => {
     const oldPassword = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: account.email, password: TEST_PASSWORD },
+      payload: loginPayload(account.username, TEST_PASSWORD),
     });
     expect(oldPassword.statusCode).toBe(401);
     const newPassword = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: account.email, password: 'new-password-77' },
+      payload: loginPayload(account.username, 'new-password-77'),
     });
     expect(newPassword.statusCode).toBe(200);
   });
@@ -417,7 +608,7 @@ describe('玩家主页与设备（§2.15.13）', () => {
       method: 'POST',
       url: '/api/auth/login',
       headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0) Chrome/120.0' },
-      payload: { email: account.email, password: TEST_PASSWORD },
+      payload: loginPayload(account.username),
     });
     const secondCookie = cookieOf(second.headers);
 
@@ -472,7 +663,7 @@ describe('玩家主页与设备（§2.15.13）', () => {
     const second = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: account.email, password: TEST_PASSWORD },
+      payload: loginPayload(account.username),
     });
     const secondCookie = cookieOf(second.headers);
 
@@ -499,60 +690,92 @@ describe('玩家主页与设备（§2.15.13）', () => {
   });
 });
 
-describe('两段式迁移：旧 username 账号（D34）', () => {
-  it('旧账号用用户名登录后必须补邮箱，绑定后邮箱不可再改', async () => {
+describe('老账号兼容（0007 迁移后的登录面）', () => {
+  it('旧账号保留昵称/邮箱/用户名，可用用户名或原邮箱登录；已有邮箱不可再绑', async () => {
     const passwordHash = await hashPassword('legacy-pass-1');
     await db.pool.query(
+      `INSERT INTO users (id, nickname, kind, username, email, password_hash)
+       VALUES ('legacy-user-1', '旧玩家', 'account', 'old_user', 'old.user@example.com', $1)`,
+      [passwordHash],
+    );
+
+    for (const [index, identifier] of ['old_user', 'OLD.USER@example.com'].entries()) {
+      const login = await server.app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        remoteAddress: `10.8.1.${index + 1}`,
+        payload: loginPayload(identifier, 'legacy-pass-1'),
+      });
+      expect(login.statusCode).toBe(200);
+      const body = login.json<{ user: { nickname: string; username: string; email: string } }>();
+      expect(body.user).toMatchObject({
+        nickname: '旧玩家',
+        username: 'old_user',
+        email: 'o***@example.com',
+      });
+    }
+
+    const cookie = cookieOf(
+      (
+        await server.app.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          remoteAddress: '10.8.1.3',
+          payload: loginPayload('old_user', 'legacy-pass-1'),
+        })
+      ).headers,
+    );
+    const again = await server.app.inject({
+      method: 'POST',
+      url: '/api/auth/bind-email',
+      headers: { cookie },
+      payload: { email: 'another@example.com', currentPassword: 'legacy-pass-1' },
+    });
+    expect(again.statusCode).toBe(409);
+    expect(again.json<{ error: { code: string } }>().error.code).toBe('EMAIL_ALREADY_BOUND');
+  });
+
+  it('没有邮箱的旧账号：登录后可在主页用当前密码绑定，随后可用邮箱登录', async () => {
+    const passwordHash = await hashPassword('legacy-pass-2');
+    await db.pool.query(
       `INSERT INTO users (id, nickname, kind, username, password_hash)
-       VALUES ('legacy-user-1', '旧玩家', 'account', 'old_user', $1)`,
+       VALUES ('legacy-user-2', '旧玩家二', 'account', 'old_user_2', $1)`,
       [passwordHash],
     );
 
     const login = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: 'old_user', password: 'legacy-pass-1' },
+      remoteAddress: '10.8.2.1',
+      payload: loginPayload('old_user_2', 'legacy-pass-2'),
     });
     expect(login.statusCode).toBe(200);
-    const loginBody = login.json<{ needsEmail: boolean; user: { email: null; kind: string } }>();
-    expect(loginBody.needsEmail).toBe(true);
-    expect(loginBody.user.kind).toBe('account');
-    expect(loginBody.user.email).toBeNull();
     const cookie = cookieOf(login.headers);
 
-    const profile = await server.app.inject({
-      method: 'GET',
-      url: '/api/me/profile',
+    const withoutPassword = await server.app.inject({
+      method: 'POST',
+      url: '/api/auth/bind-email',
       headers: { cookie },
+      payload: { email: 'legacy2@example.com' },
     });
-    expect(profile.json<{ profile: { needsEmail: boolean } }>().profile.needsEmail).toBe(true);
+    expect(withoutPassword.statusCode).toBe(400);
 
     const bound = await server.app.inject({
       method: 'POST',
       url: '/api/auth/bind-email',
       headers: { cookie },
-      payload: { email: 'Old.User@Example.COM' },
+      payload: { email: 'Legacy2@Example.COM', currentPassword: 'legacy-pass-2' },
     });
     expect(bound.statusCode).toBe(200);
-    expect(bound.json<{ user: { email: string } }>().user.email).toBe('o***@example.com');
+    expect(bound.json<{ user: { email: string } }>().user.email).toBe('l***@example.com');
 
-    const again = await server.app.inject({
-      method: 'POST',
-      url: '/api/auth/bind-email',
-      headers: { cookie },
-      payload: { email: 'another@example.com' },
-    });
-    expect(again.statusCode).toBe(400);
-    expect(again.json<{ error: { code: string } }>().error.code).toBe('INVALID_COMMAND');
-
-    // 邮箱规范化后可用于登录（大小写不敏感）。
     const emailLogin = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: 'OLD.USER@example.com', password: 'legacy-pass-1' },
+      remoteAddress: '10.8.2.2',
+      payload: loginPayload('LEGACY2@example.com', 'legacy-pass-2'),
     });
     expect(emailLogin.statusCode).toBe(200);
-    expect(emailLogin.json<{ needsEmail: boolean }>().needsEmail).toBe(false);
   });
 });
 
@@ -575,7 +798,7 @@ describe('Origin 与 CSRF（§2.15.6）', () => {
       const missing = await guarded.app.inject({
         method: 'POST',
         url: '/api/auth/login',
-        payload: { email: 'alice@example.com', password: TEST_PASSWORD },
+        payload: loginPayload('alice_01'),
       });
       expect(missing.statusCode).toBe(403);
 
@@ -583,7 +806,7 @@ describe('Origin 与 CSRF（§2.15.6）', () => {
         method: 'POST',
         url: '/api/auth/login',
         headers: { origin: 'https://evil.example' },
-        payload: { email: 'alice@example.com', password: TEST_PASSWORD },
+        payload: loginPayload('alice_01'),
       });
       expect(crossSite.statusCode).toBe(403);
 
@@ -591,7 +814,7 @@ describe('Origin 与 CSRF（§2.15.6）', () => {
         method: 'POST',
         url: '/api/auth/login',
         headers: { origin: 'https://botc.example' },
-        payload: { email: 'alice@example.com', password: TEST_PASSWORD },
+        payload: loginPayload('alice_01'),
       });
       expect(sameOrigin.statusCode).toBe(200);
       // 认证响应不缓存。
@@ -616,23 +839,14 @@ describe('注册开关与限流（D27）', () => {
       const denied = await app.app.inject({
         method: 'POST',
         url: '/api/auth/register',
-        payload: {
-          nickname: 'invited_no',
-          email: 'invited-no@example.com',
-          password: TEST_PASSWORD,
-        },
+        payload: registerPayload('invited_no', 'invited_no'),
       });
       expect(denied.statusCode).toBe(403);
 
       const allowed = await app.app.inject({
         method: 'POST',
         url: '/api/auth/register',
-        payload: {
-          nickname: 'invited_yes',
-          email: 'invited-yes@example.com',
-          password: TEST_PASSWORD,
-          inviteCode: 'let-me-in',
-        },
+        payload: { ...registerPayload('invited_yes', 'invited_yes'), inviteCode: 'let-me-in' },
       });
       expect(allowed.statusCode).toBe(200);
     } finally {
@@ -654,11 +868,7 @@ describe('注册开关与限流（D27）', () => {
         const response = await app.app.inject({
           method: 'POST',
           url: '/api/auth/register',
-          payload: {
-            nickname: `burst_${i}`,
-            email: `burst-${i}@example.com`,
-            password: TEST_PASSWORD,
-          },
+          payload: registerPayload(`burst_${i}`, `burst_${i}`),
         });
         statuses.push(response.statusCode);
       }

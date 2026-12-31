@@ -36,7 +36,7 @@ export function CreateWizard({
   const [step, setStep] = useState(0);
   const [visibility, setVisibility] = useState<'public' | 'hidden'>('public');
   const script = scripts.find((item) => item.id === selectedId) ?? null;
-  const canNext = step === 0 ? Boolean(script) : step === 1 ? nickname.trim().length > 0 : true;
+  const canNext = step === 0 ? Boolean(script) : true;
 
   const close = () => {
     setStep(0);

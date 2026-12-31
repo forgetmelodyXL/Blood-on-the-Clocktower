@@ -5,8 +5,8 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { z } from 'zod';
 import { ERROR_STATUS } from '@botc/contracts';
 import { FixedWindowLimiter } from '../auth/rate';
-import { normalizeEmail } from '../auth/email';
 import { hashPassword, validatePassword } from '../auth/password';
+import { normalizeUsername, validateNickname, validateUsername } from '../auth/username';
 import { isUniqueViolation, UserRepository } from '../db/users';
 import { databaseUrlOf, writeInstanceConfig, type SetupDbConfig } from './instance';
 import { initializeDatabase, testConnection } from './database';
@@ -33,8 +33,8 @@ const DbBody = z
 
 const AdminBody = z
   .object({
-    email: z.string().trim().min(3).max(254).email(),
-    nickname: z.string().trim().min(2).max(16),
+    nickname: z.string().trim().min(1).max(200),
+    username: z.string().trim().min(1).max(64),
     password: z.string().min(10).max(72),
   })
   .strict();
@@ -290,7 +290,17 @@ export async function buildSetupServer(options: SetupServerOptions): Promise<{
     if (!parsed.success) {
       return setupError(reply, 'INVALID_COMMAND', '管理员信息不合法');
     }
-    const passwordError = validatePassword(parsed.data.password);
+    const nickname = parsed.data.nickname.trim();
+    const nicknameError = validateNickname(nickname);
+    if (nicknameError) {
+      return setupError(reply, nicknameError.code, nicknameError.message);
+    }
+    const username = normalizeUsername(parsed.data.username);
+    const usernameError = validateUsername(username);
+    if (usernameError) {
+      return setupError(reply, usernameError.code, usernameError.message);
+    }
+    const passwordError = validatePassword(parsed.data.password, { username });
     if (passwordError) {
       return setupError(reply, passwordError.code, passwordError.message);
     }
@@ -308,8 +318,8 @@ export async function buildSetupServer(options: SetupServerOptions): Promise<{
         return { ok: true, userId: existing, alreadyInitialized: true };
       }
       const user = await users.createAccount({
-        nickname: parsed.data.nickname,
-        email: normalizeEmail(parsed.data.email),
+        nickname,
+        username,
         passwordHash: await hashPassword(parsed.data.password),
         recoveryCodeHash: null,
         role: 'admin',
@@ -318,7 +328,10 @@ export async function buildSetupServer(options: SetupServerOptions): Promise<{
       return { ok: true, userId: user.userId };
     } catch (error) {
       if (isUniqueViolation(error)) {
-        return setupError(reply, 'EMAIL_TAKEN', '该邮箱已注册');
+        if (await users.usernameTaken(username)) {
+          return setupError(reply, 'USERNAME_TAKEN', '该用户名已被使用');
+        }
+        return setupError(reply, 'NICKNAME_TAKEN', '该昵称已被使用');
       }
       throw error;
     } finally {

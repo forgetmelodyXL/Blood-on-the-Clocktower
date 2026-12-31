@@ -66,9 +66,7 @@ export function channelToneOf(id: string): ChannelTone {
 
 export const COPY = {
   nicknameRequired: '请先输入昵称',
-  authRequired: '建房需要先登录或注册账号（游客可加入别人的房间）。',
-  guestHint: '当前是游客：可入座打完一整局，但不能建房或当说书人。',
-  anonymousHint: '未登录：可加入别人的房间；建房需要账号。',
+  authRequired: '房间操作需要先登录账号。',
   createRoom: '创建房间（说书人）',
   startDeal: '发牌并进入夜晚',
   dealConfirm: '确认发牌？发牌后剧本与设置将锁定，玩家按座位就座。',
@@ -105,14 +103,14 @@ export const COPY = {
 /** 账号三页（设计 §15.6 / §15.7）：口径集中在这里，页面不内联长句。 */
 export const AUTH_COPY = {
   loginTitle: '登录',
-  loginSubtitle: '用邮箱登录。游客仍可直接进房游玩，账号用于建房、私有剧本与跨设备回座。',
+  loginSubtitle: '用用户名或已绑定邮箱登录。房间浏览无需登录，建房、入座与旁观需要账号。',
   registerTitle: '注册账号',
-  registerSubtitle: '昵称用于桌面显示，邮箱用于登录；邮箱注册后不可修改。',
+  registerSubtitle: '昵称是桌面显示名，用户名用于登录；用户名注册后不可修改。',
   recoverTitle: '用恢复码恢复访问',
   recoverSubtitle: 'R1 不发送邮件：恢复码是唯一的自助找回方式，注册时只显示一次。',
-  emailLoginHint: '旧版用户名账号可直接输入用户名登录，登录后到玩家主页补邮箱。',
-  emailReadonly: '邮箱用于登录，不可修改。如需更换，请注销后重新注册。',
-  passwordHint: '至少 10 位，建议混合字母与数字。',
+  loginIdentifierHint: '用户名不含 @；绑定邮箱后也可以用邮箱登录。',
+  emailReadonly: '邮箱用于登录，绑定后不可自行换绑。',
+  passwordHint: '10–72 位，至少包含字母与数字，不能包含用户名或邮箱前缀。',
   recoveryOnce: '恢复码只完整显示这一次，请复制并保存到安全位置。',
   recoverySaved: '我已将恢复码保存在安全位置',
   onlyCurrentDevice: '当前只有本机登录',
@@ -120,11 +118,11 @@ export const AUTH_COPY = {
   profileSaved: '昵称已更新。',
   passwordSaved: (revoked: number) =>
     revoked > 0 ? `密码已更新，其他 ${revoked} 个设备已退出。` : '密码已更新。',
-  emailBound: '邮箱已绑定，之后不可修改。',
-  guestUpgradeHint: '升级为账号不会丢失当前座位或历史对局。',
-  nicknameRule: '昵称需 2–16 个字符',
+  emailBound: '邮箱已绑定，之后不可自行换绑。',
+  nicknameRule: '昵称需 1–20 个字符',
+  usernameRule: '用户名需 3–20 位字母/数字/下划线，且以字母开头',
   emailRule: '请输入有效的邮箱地址',
-  passwordRule: '密码至少 10 位',
+  passwordRule: '密码需 10–72 位，且同时包含字母与数字',
   confirmRule: '两次输入的密码不一致',
   required: '请填写全部必填项',
 } as const;

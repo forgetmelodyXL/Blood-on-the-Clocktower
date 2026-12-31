@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import type { GameView } from '@botc/contracts';
 import * as api from '../api';
 import { EntryCard } from '../components/lobby/EntryCard';
-import { COPY } from '../lib/copy';
 import { textOf } from '../lib/errorCodes';
 
 interface Props {
@@ -17,7 +16,6 @@ interface Props {
 export function Create({ onEnter, onNavigate }: Props) {
   const [me, setMe] = useState<api.AuthUser | null>(null);
   const [config, setConfig] = useState<api.AppConfig | null>(null);
-  const [nickname, setNickname] = useState(() => localStorage.getItem('botc.nickname') ?? '');
   const [testRoom, setTestRoom] = useState(false);
   const [scripts, setScripts] = useState<api.ScriptSummary[]>([]);
   const [selectedScriptId, setSelectedScriptId] = useState('');
@@ -32,8 +30,13 @@ export function Create({ onEnter, onNavigate }: Props) {
 
   const refreshAuth = useCallback(async () => {
     const result = await api.authMe();
-    setMe(result.ok ? result.user : null);
-  }, []);
+    if (!result.ok) {
+      // 建房需要账号：匿名直接去登录，登录后回到这里。
+      onNavigate('/login?next=%2Fcreate');
+      return;
+    }
+    setMe(result.user);
+  }, [onNavigate]);
 
   useEffect(() => {
     void refreshAuth();
@@ -44,11 +47,6 @@ export function Create({ onEnter, onNavigate }: Props) {
       if (!result.config.testBots) setTestRoom(false);
     });
   }, [refreshAuth]);
-
-  useEffect(() => {
-    // 账号昵称是服务端事实：进入建房页时以它为准，避免沿用本机缓存的旧游客昵称。
-    if (me?.kind === 'account') setNickname(me.nickname);
-  }, [me]);
 
   const refreshScripts = useCallback(async () => {
     const result = await api.getScripts();
@@ -90,22 +88,6 @@ export function Create({ onEnter, onNavigate }: Props) {
     }
   };
 
-  const remember = (name: string) => {
-    localStorage.setItem('botc.nickname', name);
-    setMe((current) =>
-      current && current.kind !== 'guest'
-        ? { ...current, nickname: name }
-        : (current ?? {
-            userId: '',
-            nickname: name,
-            kind: 'guest',
-            email: null,
-            emailVerified: false,
-            role: 'user',
-          }),
-    );
-  };
-
   const enter = (gameId: string, view: GameView) => {
     history.replaceState(null, '', `/g/${view.roomCode}`);
     onEnter(gameId, view);
@@ -113,18 +95,16 @@ export function Create({ onEnter, onNavigate }: Props) {
 
   const create = (settings?: { whisperVisibility: 'public' | 'hidden' }) =>
     void run(async () => {
-      const name = nickname.trim();
-      if (!name) {
-        setError(COPY.nicknameRequired);
+      if (!me) {
+        onNavigate('/login?next=%2Fcreate');
         return { ok: false as const };
       }
-      const result = await api.createGame(name, {
+      const result = await api.createGame({
         isTest: testRoom,
         scriptId: selectedScriptId || undefined,
         settings,
       });
       if (!result.ok) return result;
-      remember(name);
       enter(result.gameId, result.view);
       return result;
     });
@@ -163,7 +143,7 @@ export function Create({ onEnter, onNavigate }: Props) {
     <EntryCard
       me={me}
       config={config}
-      nickname={nickname}
+      nickname={me?.nickname ?? ''}
       testRoom={testRoom}
       error={error}
       busy={busy}
@@ -175,7 +155,6 @@ export function Create({ onEnter, onNavigate }: Props) {
       importNote={importNote}
       shareImport={shareImport}
       brokenIcons={brokenIcons}
-      onNickname={setNickname}
       onTestRoom={setTestRoom}
       onNavigate={onNavigate}
       onSelectScript={setSelectedScriptId}

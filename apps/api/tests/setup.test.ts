@@ -180,8 +180,8 @@ describe('首次安装 setup 模式（§2.19 / D48/D49）', () => {
         url: '/api/setup/admin',
         headers: auth,
         payload: {
-          email: 'root@example.com',
           nickname: 'root',
+          username: 'root_admin',
           password: 'correct-horse-9',
         },
       });
@@ -195,8 +195,8 @@ describe('首次安装 setup 模式（§2.19 / D48/D49）', () => {
         url: '/api/setup/admin',
         headers: auth,
         payload: {
-          email: 'root2@example.com',
           nickname: 'root2',
+          username: 'root_admin2',
           password: 'correct-horse-9',
         },
       });

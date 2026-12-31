@@ -29,7 +29,7 @@ interface DbForm {
 
 interface AdminForm {
   nickname: string;
-  email: string;
+  username: string;
   password: string;
   confirm: string;
 }
@@ -92,7 +92,7 @@ export function Setup({ onNavigate }: Props) {
 
   const [admin, setAdmin] = useState<AdminForm>({
     nickname: '',
-    email: '',
+    username: '',
     password: '',
     confirm: '',
   });
@@ -176,11 +176,11 @@ export function Setup({ onNavigate }: Props) {
 
   const createAdmin = async () => {
     const errors: Record<string, string> = {};
-    if (admin.nickname.trim().length < 2 || admin.nickname.trim().length > 16) {
-      errors.nickname = '昵称需 2–16 个字符';
+    if (admin.nickname.trim().length < 1 || admin.nickname.trim().length > 20) {
+      errors.nickname = '昵称需 1–20 个字符';
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(admin.email.trim())) {
-      errors.email = '请输入有效的邮箱地址';
+    if (!/^[A-Za-z][A-Za-z0-9_]{2,19}$/.test(admin.username.trim())) {
+      errors.username = '用户名需 3–20 位字母/数字/下划线，且以字母开头';
     }
     if (admin.password.length < 10 || admin.password.length > 72) {
       errors.password = '密码需 10–72 位';
@@ -195,12 +195,14 @@ export function Setup({ onNavigate }: Props) {
     try {
       const created = await api.setupCreateAdmin(token, {
         nickname: admin.nickname.trim(),
-        email: admin.email.trim(),
+        username: admin.username.trim(),
         password: admin.password,
       });
       if (!created.ok) {
-        if (created.error.code === 'EMAIL_TAKEN') {
-          setAdminErrors({ email: '该邮箱已注册' });
+        if (created.error.code === 'USERNAME_TAKEN') {
+          setAdminErrors({ username: '该用户名已被使用' });
+        } else if (created.error.code === 'NICKNAME_TAKEN') {
+          setAdminErrors({ nickname: '该昵称已被使用' });
         } else if (created.error.code === 'WEAK_PASSWORD') {
           setAdminErrors({ password: textOf(created.error) });
         } else {
@@ -465,7 +467,7 @@ export function Setup({ onNavigate }: Props) {
                 <input
                   data-testid="setup-admin-nickname"
                   value={admin.nickname}
-                  maxLength={16}
+                  maxLength={20}
                   onChange={(event) => setAdmin({ ...admin, nickname: event.target.value })}
                 />
                 {adminErrors.nickname ? (
@@ -473,16 +475,16 @@ export function Setup({ onNavigate }: Props) {
                 ) : null}
               </label>
               <label className="field">
-                邮箱
+                用户名
                 <input
-                  type="email"
-                  autoComplete="off"
-                  data-testid="setup-admin-email"
-                  value={admin.email}
-                  onChange={(event) => setAdmin({ ...admin, email: event.target.value })}
+                  autoComplete="username"
+                  data-testid="setup-admin-username"
+                  value={admin.username}
+                  maxLength={20}
+                  onChange={(event) => setAdmin({ ...admin, username: event.target.value })}
                 />
-                {adminErrors.email ? (
-                  <span className="inline-error">{adminErrors.email}</span>
+                {adminErrors.username ? (
+                  <span className="inline-error">{adminErrors.username}</span>
                 ) : null}
               </label>
               <label className="field">

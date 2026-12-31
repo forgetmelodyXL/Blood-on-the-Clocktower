@@ -27,6 +27,7 @@ import { SessionService, sessionCookieOptions } from './auth/session';
 import { createPasswordResolver } from './auth/identity';
 import { generateRecoveryCode, hashRecoveryCode, verifyRecoveryCode } from './auth/recovery';
 import { maskEmail, normalizeEmail } from './auth/email';
+import { normalizeUsername, validateNickname, validateUsername } from './auth/username';
 import {
   HashQueueFullError,
   hashPassword,
@@ -55,16 +56,13 @@ import { importOfficialScript } from '@botc/content';
 
 const SESSION_COOKIE = 'botc_sid';
 
-const NicknameSchema = z.string().trim().min(1).max(16);
-/** 账号昵称 2–16（设计 §15.6）；游客仍可 1 字，但升级时需补齐。 */
-const AccountNicknameSchema = z.string().trim().min(2).max(16);
+const NicknameSchema = z.string().trim().min(1).max(200);
+/** 用户名 3–20 位 ASCII；具体规则由 `validateUsername` 统一给码。 */
+const UsernameSchema = z.string().trim().min(1).max(64);
 const EmailSchema = z.string().trim().min(3).max(254).email();
 const PasswordSchema = z.string().min(1).max(200);
-const SessionBody = z.object({ nickname: NicknameSchema }).strict();
-const JoinBody = z.object({ nickname: NicknameSchema }).strict();
 const CreateBody = z
   .object({
-    nickname: NicknameSchema,
     settings: GameSettingsSchema.partial().optional(),
     /** 测试房间（§2.16.1）：仅 `ENABLE_TEST_BOTS=true` 时生效，否则强制 false。 */
     isTest: z.boolean().optional(),
@@ -74,24 +72,24 @@ const CreateBody = z
   .strict();
 const RegisterBody = z
   .object({
-    nickname: AccountNicknameSchema,
-    email: EmailSchema,
+    nickname: NicknameSchema,
+    username: UsernameSchema,
     password: PasswordSchema,
     inviteCode: z.string().max(80).optional(),
   })
   .strict();
 const LoginBody = z
-  .object({ email: z.string().trim().min(1).max(254), password: PasswordSchema })
+  .object({ identifier: z.string().trim().min(1).max(254), password: PasswordSchema })
   .strict();
 const RecoverBody = z
   .object({
-    email: z.string().trim().min(1).max(254),
+    identifier: z.string().trim().min(1).max(254),
     recoveryCode: z.string().min(1).max(64),
     password: PasswordSchema,
   })
   .strict();
-const BindEmailBody = z.object({ email: EmailSchema }).strict();
-const ProfilePatchBody = z.object({ nickname: AccountNicknameSchema }).strict();
+const BindEmailBody = z.object({ email: EmailSchema, currentPassword: PasswordSchema }).strict();
+const ProfilePatchBody = z.object({ nickname: NicknameSchema }).strict();
 const ChangePasswordBody = z
   .object({ currentPassword: PasswordSchema, newPassword: PasswordSchema })
   .strict();
@@ -108,7 +106,6 @@ const SwitchScriptBody = z.object({ scriptId: z.string().min(1).max(120) }).stri
 /** 大厅加入（§2.17.3）：`as=seat` 自动选最低空位，`as=spectator` 只看不坐。 */
 const RoomJoinBody = z
   .object({
-    nickname: NicknameSchema.optional(),
     password: z.string().min(1).max(64).optional(),
     as: z.enum(['seat', 'spectator']),
   })
@@ -288,6 +285,8 @@ export async function buildServer(options: {
     if (cached) return cached.user;
     const record = await sessionService.resolve(sid);
     if (!record) return null;
+    // R1 起取消访客：历史 guest 行与其旧会话保留，但不再算登录态（不删数据、不追溯）。
+    if (record.user.kind !== 'account') return null;
     cacheSession(sid, record.user, record.sessionId);
     return record.user;
   };
@@ -339,31 +338,6 @@ export async function buildServer(options: {
     return true;
   };
 
-  /** 游客身份：没有会话就发一个游客会话；已有会话只同步昵称。 */
-  const ensureGuest = async (
-    request: FastifyRequest,
-    reply: FastifyReply,
-    nickname: string,
-  ): Promise<StoredUser> => {
-    const sid = request.cookies[SESSION_COOKIE];
-    const existing = await sessionOf(sid);
-    if (existing) {
-      if (existing.nickname !== nickname && existing.kind !== 'account') {
-        await usersRepo.updateNickname(existing.userId, nickname);
-        existing.nickname = nickname;
-      }
-      return existing;
-    }
-    const user = await usersRepo.createGuest(nickname);
-    const issued = await sessionService.issueSession(user.userId, {
-      userAgent: request.headers['user-agent'] ?? null,
-      ip: clientIp(request),
-    });
-    setSessionCookie(reply, issued.token);
-    cacheSession(issued.token, user, issued.sessionId);
-    return user;
-  };
-
   const fail = (reply: FastifyReply, error: EngineError) =>
     reply.code(ERROR_STATUS[error.code] ?? 400).send({ ok: false, error });
 
@@ -375,7 +349,7 @@ export async function buildServer(options: {
     if (!user) {
       reply
         .code(ERROR_STATUS.AUTH_REQUIRED)
-        .send({ ok: false, error: { code: 'AUTH_REQUIRED', message: '请先设置昵称或登录' } });
+        .send({ ok: false, error: { code: 'AUTH_REQUIRED', message: '请先登录' } });
       return null;
     }
     return user;
@@ -555,9 +529,6 @@ export async function buildServer(options: {
   app.post('/api/scripts/import', async (request, reply) => {
     const user = await requireUser(request, reply);
     if (!user) return;
-    if (user.kind !== 'account') {
-      return fail(reply, { code: 'AUTH_FORBIDDEN', message: '导入剧本需要登录账号' });
-    }
     const parsed = ImportScriptBody.safeParse(request.body);
     if (!parsed.success) {
       return reply
@@ -677,17 +648,6 @@ export async function buildServer(options: {
     };
   });
 
-  app.post('/api/session', async (request, reply) => {
-    const parsed = SessionBody.safeParse(request.body);
-    if (!parsed.success) {
-      return reply
-        .code(400)
-        .send({ ok: false, error: { code: 'INVALID_COMMAND', message: '昵称不合法' } });
-    }
-    const user = await ensureGuest(request, reply, parsed.data.nickname);
-    return { ok: true, user };
-  });
-
   app.get('/api/me', async (request, reply) => {
     const user = await requireUser(request, reply);
     if (!user) return;
@@ -726,14 +686,13 @@ export async function buildServer(options: {
   const publicUser = (user: StoredUser) => ({
     userId: user.userId,
     nickname: user.nickname,
+    username: user.username,
     kind: user.kind,
     email: maskEmail(user.email),
     emailVerified: user.emailVerified,
     /** 前端据此显示管理入口；服务端仍逐请求校验（§2.20.2）。 */
     role: user.role,
   });
-
-  const needsEmail = (user: StoredUser) => user.kind === 'account' && user.email === null;
 
   const startSession = async (request: FastifyRequest, reply: FastifyReply, user: StoredUser) => {
     const issued = await sessionService.issueSession(user.userId, {
@@ -745,24 +704,26 @@ export async function buildServer(options: {
     return issued;
   };
 
-  /** 邮箱优先；无 @ 时回落到旧 username（仅两段式迁移第一段）。 */
+  /** 登录标识符：带 `@` 按邮箱（仅已绑定），否则按登录名。 */
   const credentialOf = async (identifier: string) =>
-    (await usersRepo.findCredentialByEmail(identifier)) ??
-    (identifier.includes('@') ? null : await usersRepo.findCredentialByUsername(identifier));
+    identifier.includes('@')
+      ? await usersRepo.findCredentialByEmail(normalizeEmail(identifier))
+      : await usersRepo.findCredentialByUsername(normalizeUsername(identifier));
 
+  /** 邮箱可选（§2.15.10 修订）：未绑定不再是"待办"，登录后无需强制补邮箱。 */
   const profileOf = async (user: StoredUser) => {
     const profile = await usersRepo.profile(user.userId);
     if (!profile) return null;
     return {
       userId: profile.user.userId,
       nickname: profile.user.nickname,
+      username: profile.user.username,
       kind: profile.user.kind,
       email: maskEmail(profile.user.email),
       emailVerified: profile.user.emailVerified,
       role: profile.user.role,
       createdAt: profile.createdAt,
       gameCount: profile.gameCount,
-      needsEmail: needsEmail(profile.user),
     };
   };
 
@@ -799,12 +760,18 @@ export async function buildServer(options: {
     if (registrationMode === 'invite' && parsed.data.inviteCode !== inviteCode) {
       return fail(reply, { code: 'AUTH_FORBIDDEN', message: '邀请码无效' });
     }
-    const email = normalizeEmail(parsed.data.email);
-    const passwordError = validatePassword(parsed.data.password);
+    const nickname = parsed.data.nickname.trim();
+    const nicknameError = validateNickname(nickname);
+    if (nicknameError) return fail(reply, nicknameError);
+    const username = normalizeUsername(parsed.data.username);
+    const usernameError = validateUsername(username);
+    if (usernameError) return fail(reply, usernameError);
+    // 注册不收邮箱：邮箱改为个人主页绑定（§2.15.10 修订）。
+    const passwordError = validatePassword(parsed.data.password, { username });
     if (passwordError) return fail(reply, passwordError);
-    if (await usersRepo.emailExists(email)) return emailTaken(reply);
-    if (await usersRepo.nicknameTaken(parsed.data.nickname, null, true)) {
-      return nicknameTaken(reply);
+    if (await usersRepo.nicknameTaken(nickname)) return nicknameTaken(reply);
+    if (await usersRepo.usernameTaken(username)) {
+      return fail(reply, { code: 'USERNAME_TAKEN', message: '该用户名已被使用' });
     }
 
     const recoveryCode = generateRecoveryCode();
@@ -816,66 +783,20 @@ export async function buildServer(options: {
     let user: StoredUser;
     try {
       user = await usersRepo.createAccount({
-        nickname: parsed.data.nickname,
-        email,
+        nickname,
+        username,
         ...hashed.value,
       });
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
-      if (await usersRepo.emailExists(email)) return emailTaken(reply);
+      if (await usersRepo.usernameTaken(username)) {
+        return fail(reply, { code: 'USERNAME_TAKEN', message: '该用户名已被使用' });
+      }
       return nicknameTaken(reply);
     }
     await startSession(request, reply, user);
     await authEventsRepo.record('register', user.userId, clientIp(request));
     return { ok: true, user: publicUser(user), recoveryCode };
-  });
-
-  app.post('/api/auth/upgrade', async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    if (user.kind === 'account') {
-      return fail(reply, { code: 'INVALID_COMMAND', message: '当前已经是账号' });
-    }
-    if (registrationMode === 'closed') {
-      return fail(reply, { code: 'AUTH_FORBIDDEN', message: '当前未开放注册' });
-    }
-    const parsed = RegisterBody.safeParse(request.body);
-    if (!parsed.success) {
-      return reply
-        .code(400)
-        .send({ ok: false, error: { code: 'INVALID_COMMAND', message: '升级信息不合法' } });
-    }
-    const email = normalizeEmail(parsed.data.email);
-    const passwordError = validatePassword(parsed.data.password);
-    if (passwordError) return fail(reply, passwordError);
-    if (await usersRepo.emailExists(email)) return emailTaken(reply);
-    if (await usersRepo.nicknameTaken(parsed.data.nickname, user.userId, true)) {
-      return nicknameTaken(reply);
-    }
-
-    const recoveryCode = generateRecoveryCode();
-    const hashed = await withHashGate(reply, async () => ({
-      passwordHash: await hashPassword(parsed.data.password),
-      recoveryCodeHash: await hashRecoveryCode(recoveryCode),
-    }));
-    if (!hashed.ok) return;
-    let upgraded: StoredUser;
-    try {
-      upgraded = await usersRepo.upgradeToAccount(user.userId, {
-        nickname: parsed.data.nickname,
-        email,
-        ...hashed.value,
-      });
-    } catch (error) {
-      if (!isUniqueViolation(error)) throw error;
-      if (await usersRepo.emailExists(email)) return emailTaken(reply);
-      return nicknameTaken(reply);
-    }
-    // 会话固定防护：升级后作废旧游客会话并重新签发（§2.15.1）。
-    await revokeAllSessions(user.userId);
-    await startSession(request, reply, upgraded);
-    await authEventsRepo.record('upgrade', user.userId, clientIp(request));
-    return { ok: true, user: publicUser(upgraded), recoveryCode };
   });
 
   app.post('/api/auth/login', async (request, reply) => {
@@ -897,7 +818,7 @@ export async function buildServer(options: {
     // 不存在用户 / 密码错 / 账号锁定三条路径同一个码，且都经过一次哈希。
     const resolved = await withHashGate(reply, () =>
       resolver.resolve({
-        email: normalizeEmail(parsed.data.email),
+        identifier: parsed.data.identifier,
         password: parsed.data.password,
       }),
     );
@@ -912,7 +833,7 @@ export async function buildServer(options: {
     await usersRepo.setLockedUntil(user.userId, null);
     await startSession(request, reply, user);
     await authEventsRepo.record('login', user.userId, clientIp(request));
-    return { ok: true, user: publicUser(user), needsEmail: needsEmail(user) };
+    return { ok: true, user: publicUser(user) };
   });
 
   app.post('/api/auth/logout', async (request, reply) => {
@@ -949,20 +870,23 @@ export async function buildServer(options: {
   app.post('/api/auth/recover', async (request, reply) => {
     const parsed = RecoverBody.safeParse(request.body);
     if (!parsed.success) {
-      return fail(reply, { code: 'RECOVERY_CODE_INVALID', message: '邮箱或恢复码不正确' });
+      return fail(reply, { code: 'RECOVERY_CODE_INVALID', message: '账号或恢复码不正确' });
     }
     if (!recoverLimiter.hit(`recover:${clientIp(request)}`, registerRule)) {
       return tooMany(reply);
     }
-    const credential = await credentialOf(normalizeEmail(parsed.data.email));
+    const credential = await credentialOf(parsed.data.identifier);
     const valid = await withHashGate(reply, () =>
       verifyRecoveryCode(credential?.recoveryCodeHash ?? null, parsed.data.recoveryCode),
     );
     if (!valid.ok) return;
     if (!credential || credential.kind !== 'account' || !valid.value) {
-      return fail(reply, { code: 'RECOVERY_CODE_INVALID', message: '邮箱或恢复码不正确' });
+      return fail(reply, { code: 'RECOVERY_CODE_INVALID', message: '账号或恢复码不正确' });
     }
-    const passwordError = validatePassword(parsed.data.password);
+    const passwordError = validatePassword(parsed.data.password, {
+      username: credential.username,
+      email: credential.email,
+    });
     if (passwordError) return fail(reply, passwordError);
 
     const recoveryCode = generateRecoveryCode();
@@ -983,26 +907,26 @@ export async function buildServer(options: {
   });
 
   /**
-   * 旧 username 账号补邮箱（两段式迁移第一段）。
-   * 只在 email 为 NULL 时可用；绑定后邮箱进入不可改状态，和普通账号一致。
+   * 个人主页绑定邮箱（§2.15.10 修订）：可选、需当前密码、小写唯一。
+   * 绑定后不可自行换绑；R1 不发验证邮件，`emailVerified` 恒为 false。
    */
   app.post('/api/auth/bind-email', async (request, reply) => {
     const user = await requireUser(request, reply);
     if (!user) return;
-    if (user.kind !== 'account') {
-      return fail(reply, { code: 'INVALID_COMMAND', message: '请先升级为账号' });
-    }
     if (user.email !== null) {
-      return fail(reply, { code: 'INVALID_COMMAND', message: '邮箱已设置，不可修改' });
+      return fail(reply, { code: 'EMAIL_ALREADY_BOUND', message: '邮箱已绑定，不可自行换绑' });
     }
     const parsed = BindEmailBody.safeParse(request.body);
     if (!parsed.success) {
-      return reply
-        .code(400)
-        .send({ ok: false, error: { code: 'INVALID_COMMAND', message: '邮箱格式不合法' } });
+      return fail(reply, { code: 'INVALID_EMAIL', message: '请输入有效的邮箱地址' });
     }
-    if (await usersRepo.nicknameTaken(user.nickname, user.userId, true)) {
-      return nicknameTaken(reply, '昵称与已有账号冲突，请先在主页修改昵称');
+    const credential = await usersRepo.findCredentialById(user.userId);
+    const currentOk = await withHashGate(reply, () =>
+      verifyPassword(credential?.passwordHash ?? null, parsed.data.currentPassword),
+    );
+    if (!currentOk.ok) return;
+    if (!currentOk.value) {
+      return fail(reply, { code: 'INVALID_CREDENTIALS', message: '当前密码不正确' });
     }
     const email = normalizeEmail(parsed.data.email);
     if (await usersRepo.emailExists(email)) return emailTaken(reply);
@@ -1012,10 +936,10 @@ export async function buildServer(options: {
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
       if (await usersRepo.emailExists(email)) return emailTaken(reply);
-      return nicknameTaken(reply);
+      return fail(reply, { code: 'EMAIL_ALREADY_BOUND', message: '邮箱已绑定，不可自行换绑' });
     }
     if (!updated) {
-      return fail(reply, { code: 'INVALID_COMMAND', message: '邮箱已设置，不可修改' });
+      return fail(reply, { code: 'EMAIL_ALREADY_BOUND', message: '邮箱已绑定，不可自行换绑' });
     }
     syncCachedUser(updated);
     await authEventsRepo.record('bind_email', user.userId, clientIp(request));
@@ -1029,7 +953,7 @@ export async function buildServer(options: {
         .code(ERROR_STATUS.AUTH_REQUIRED)
         .send({ ok: false, error: { code: 'AUTH_REQUIRED', message: '未登录' } });
     }
-    return { ok: true, user: publicUser(user), needsEmail: needsEmail(user) };
+    return { ok: true, user: publicUser(user) };
   });
 
   // ---- 超级管理员与用户管理（§2.20，D50~D52） ---------------------------
@@ -1173,13 +1097,15 @@ export async function buildServer(options: {
         .code(400)
         .send({ ok: false, error: { code: 'INVALID_COMMAND', message: '昵称不合法' } });
     }
-    const nickname = parsed.data.nickname;
+    const nickname = parsed.data.nickname.trim();
+    const nicknameError = validateNickname(nickname);
+    if (nicknameError) return fail(reply, nicknameError);
     if (nickname === user.nickname) {
       const profile = await profileOf(user);
       return { ok: true, user: publicUser(user), profile };
     }
     if (!renameLimiter.hit(`rename:${user.userId}`, NICKNAME_RENAME_RULE)) return tooMany(reply);
-    if (user.kind === 'account' && (await usersRepo.nicknameTaken(nickname, user.userId, true))) {
+    if (await usersRepo.nicknameTaken(nickname, user.userId)) {
       return nicknameTaken(reply);
     }
     try {
@@ -1198,9 +1124,6 @@ export async function buildServer(options: {
   app.post('/api/me/password', async (request, reply) => {
     const user = await requireUser(request, reply);
     if (!user) return;
-    if (user.kind !== 'account') {
-      return fail(reply, { code: 'AUTH_FORBIDDEN', message: '游客没有密码，请先升级为账号' });
-    }
     const parsed = ChangePasswordBody.safeParse(request.body);
     if (!parsed.success) {
       return reply
@@ -1215,7 +1138,10 @@ export async function buildServer(options: {
     if (!currentOk.value) {
       return fail(reply, { code: 'INVALID_CREDENTIALS', message: '当前密码不正确' });
     }
-    const passwordError = validatePassword(parsed.data.newPassword);
+    const passwordError = validatePassword(parsed.data.newPassword, {
+      username: user.username,
+      email: user.email,
+    });
     if (passwordError) return fail(reply, passwordError);
     if (parsed.data.currentPassword === parsed.data.newPassword) {
       return fail(reply, { code: 'INVALID_COMMAND', message: '新密码不能与当前密码相同' });
@@ -1360,6 +1286,9 @@ export async function buildServer(options: {
    * 口令失败按 `(ip, roomId)` 限频，但**从不锁房**。
    */
   app.post('/api/rooms/:id/join', async (request, reply) => {
+    // 取消访客后，入座/旁观都必须先登录；未登录一律 401（不先解析 body，避免泄漏房间信息）。
+    const user = await requireUser(request, reply);
+    if (!user) return;
     const parsed = RoomJoinBody.safeParse(request.body);
     if (!parsed.success) {
       return reply
@@ -1371,12 +1300,7 @@ export async function buildServer(options: {
     if (!room || room.status === 'ended') {
       return fail(reply, { code: 'ROOM_NOT_FOUND', message: '房间不存在或已关闭' });
     }
-    const existing = await sessionFromRequest(request);
-    const nickname = parsed.data.nickname?.trim() ?? existing?.nickname ?? '';
-    if (!existing && !nickname) {
-      return fail(reply, { code: 'AUTH_REQUIRED', message: '请先设置昵称' });
-    }
-    const isSt = existing?.userId === room.stUserId;
+    const isSt = user.userId === room.stUserId;
     if (room.hasPassword && !isSt) {
       const password = parsed.data.password;
       if (!password) {
@@ -1399,7 +1323,6 @@ export async function buildServer(options: {
       roomPasswordFailures.reset(key);
     }
 
-    const user = existing ?? (await ensureGuest(request, reply, nickname));
     const live = await store.ensure(room.id);
     if (!live) return fail(reply, { code: 'ROOM_NOT_FOUND', message: '房间不存在或已关闭' });
     const session: SessionUser = { userId: user.userId, nickname: user.nickname };
@@ -1477,16 +1400,13 @@ export async function buildServer(options: {
   });
 
   app.post('/api/games', async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
     const parsed = CreateBody.safeParse(request.body);
     if (!parsed.success) {
       return reply
         .code(400)
         .send({ ok: false, error: { code: 'INVALID_COMMAND', message: '请求不合法' } });
-    }
-    const user = await ensureGuest(request, reply, parsed.data.nickname);
-    // 游客可以入座打完整局，但不能建房/当说书人（§2.15.8）。
-    if (user.kind !== 'account') {
-      return fail(reply, { code: 'AUTH_FORBIDDEN', message: '创建房间需要登录账号' });
     }
     const created = await store.create(user, parsed.data.settings, {
       isTest: testBotsEnabled && parsed.data.isTest === true,
@@ -1501,20 +1421,16 @@ export async function buildServer(options: {
     };
   });
 
+  /** 房间码加入（旧入口）：只返回房间投影，就座仍走 `seat.take`。 */
   app.post('/api/games/:code/join', async (request, reply) => {
-    const parsed = JoinBody.safeParse(request.body);
-    if (!parsed.success) {
-      return reply
-        .code(400)
-        .send({ ok: false, error: { code: 'INVALID_COMMAND', message: '请求不合法' } });
-    }
+    const user = await requireUser(request, reply);
+    if (!user) return;
     const { code } = request.params as { code: string };
     const state = await store.findByCode(code);
     if (!state)
       return reply
         .code(404)
         .send({ ok: false, error: { code: 'GAME_NOT_FOUND', message: '房间不存在' } });
-    const user = await ensureGuest(request, reply, parsed.data.nickname);
     return {
       ok: true,
       gameId: state.id,

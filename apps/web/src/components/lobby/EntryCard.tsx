@@ -21,7 +21,6 @@ interface Props {
   importNote: string | null;
   shareImport: boolean;
   brokenIcons: number;
-  onNickname: (value: string) => void;
   onTestRoom: (value: boolean) => void;
   onNavigate: (path: string) => void;
   onSelectScript: (id: string) => void;
@@ -35,7 +34,7 @@ interface Props {
   onWizardCreate: (whisperVisibility: 'public' | 'hidden') => void;
 }
 
-/** 建房页：访客优先进大厅，建房需要账号；加入房间统一走大厅/深链。 */
+/** 建房页：需要登录账号；加入房间统一走大厅/深链。 */
 export function EntryCard(props: Props) {
   const { me, config, busy, error } = props;
   const [wizard, setWizard] = useState(false);
@@ -66,16 +65,9 @@ export function EntryCard(props: Props) {
 
       <div className="entry-grid">
         <section className="panel entry-main">
-          <label className="field">
-            <span>昵称</span>
-            <input
-              data-testid="nickname"
-              value={props.nickname}
-              maxLength={16}
-              onChange={(event) => props.onNickname(event.target.value)}
-              placeholder="你的昵称"
-            />
-          </label>
+          <p className="panel-hint" data-testid="entry-nickname">
+            说书人：{props.nickname}
+          </p>
 
           <label className="inline">
             <input
@@ -103,7 +95,7 @@ export function EntryCard(props: Props) {
               type="button"
               className="btn btn-primary"
               data-testid="create-room"
-              disabled={busy || me?.kind !== 'account'}
+              disabled={busy || !me}
               onClick={() => props.onCreate()}
             >
               {COPY.createRoom}
@@ -112,19 +104,26 @@ export function EntryCard(props: Props) {
               type="button"
               className="btn btn-ghost"
               data-testid="open-wizard"
-              disabled={busy || me?.kind !== 'account'}
+              disabled={busy || !me}
               onClick={() => setWizard(true)}
             >
               建房向导
             </button>
           </div>
-          {me?.kind !== 'account' ? (
+          {!me ? (
             <p className="panel-hint" data-testid="create-hint">
-              {COPY.authRequired}
+              {COPY.authRequired}{' '}
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => props.onNavigate('/login?next=%2Fcreate')}
+              >
+                去登录
+              </button>
             </p>
           ) : null}
 
-          {me?.kind === 'account' ? (
+          {me ? (
             <ScriptLibrary
               scripts={props.scripts}
               selectedId={props.selectedScriptId}
@@ -163,7 +162,7 @@ export function EntryCard(props: Props) {
               <li>玩家从大厅卡片进入房间，点空位就座；房间码深链同样有效。</li>
               <li>发牌后进入夜晚，一切操作在右栏。</li>
             </ol>
-            <p className="panel-hint">访客可直接加入并打完一整局；建房需要账号。</p>
+            <p className="panel-hint">建房、入座与旁观都需要登录账号。</p>
           </section>
         </div>
       </div>

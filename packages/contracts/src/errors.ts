@@ -34,7 +34,13 @@ export const ERROR_CODES = [
   // 这两个码本身就是账号存在性泄漏。
   'INVALID_CREDENTIALS',
   'NICKNAME_TAKEN',
+  /** 登录名（username）大小写不敏感唯一。 */
+  'USERNAME_TAKEN',
   'EMAIL_TAKEN',
+  /** 邮箱绑定后不可自行换绑（§2.15.10）。 */
+  'EMAIL_ALREADY_BOUND',
+  'INVALID_USERNAME',
+  'INVALID_EMAIL',
   'WEAK_PASSWORD',
   'RECOVERY_CODE_INVALID',
   /** 请求体带了没有写入口的字段（如 `PATCH /api/me/profile` 的 email）。 */
@@ -94,7 +100,11 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   STORAGE_ERROR: 503,
   INVALID_CREDENTIALS: 401,
   NICKNAME_TAKEN: 409,
+  USERNAME_TAKEN: 409,
   EMAIL_TAKEN: 409,
+  EMAIL_ALREADY_BOUND: 409,
+  INVALID_USERNAME: 400,
+  INVALID_EMAIL: 400,
   WEAK_PASSWORD: 400,
   RECOVERY_CODE_INVALID: 400,
   UNKNOWN_FIELD: 400,

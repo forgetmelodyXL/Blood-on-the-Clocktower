@@ -6,7 +6,7 @@ import type { ErrorCode } from '@botc/contracts';
  * 文案只说"无法接通"，不解释原因；`WHISPER_SELF_BUSY` 不合并，给出可操作提示。
  */
 export const ERROR_TEXT: Record<ErrorCode, string> = {
-  AUTH_REQUIRED: '请先登录或设置昵称',
+  AUTH_REQUIRED: '请先登录',
   AUTH_FORBIDDEN: '没有权限执行该操作',
   GAME_NOT_FOUND: '房间不存在或已散场',
   GAME_ENDED: '对局已结束',
@@ -30,10 +30,14 @@ export const ERROR_TEXT: Record<ErrorCode, string> = {
   CONFLICT_REVISION: '状态已变化，已刷新',
   INVALID_COMMAND: '请求不合法',
   STORAGE_ERROR: '操作未保存，请重试',
-  INVALID_CREDENTIALS: '邮箱或密码不正确',
+  INVALID_CREDENTIALS: '用户名或密码不正确',
   NICKNAME_TAKEN: '该昵称已被使用',
-  EMAIL_TAKEN: '该邮箱已注册，可直接登录',
-  WEAK_PASSWORD: '密码强度不足（至少 10 位）',
+  USERNAME_TAKEN: '该用户名已被使用',
+  EMAIL_TAKEN: '该邮箱已注册',
+  EMAIL_ALREADY_BOUND: '邮箱已绑定，不可自行换绑',
+  INVALID_USERNAME: '用户名需 3–20 位字母/数字/下划线，且以字母开头',
+  INVALID_EMAIL: '请输入有效的邮箱地址',
+  WEAK_PASSWORD: '密码需 10–72 位，且同时包含字母与数字',
   RECOVERY_CODE_INVALID: '恢复码无效或已过期',
   UNKNOWN_FIELD: '该字段不可修改',
   BOTS_DISABLED: '服务端未开启测试机器人（需 ENABLE_TEST_BOTS=true）',

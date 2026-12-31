@@ -323,6 +323,9 @@ export default function App() {
     setDeepLink(logRoom);
   };
 
+  // `/g/:code` 是"直接打开房间页"，需要登录；`?room=CODE` 只是大厅里的详情浏览。
+  const deepLinkRequiresLogin = /^\/g\/[A-Za-z0-9]+\/?$/.test(location.pathname);
+
   // 安装页是独立 shell（设计 §19）：不渲染站点页脚与任何游戏导航。
   if (page === 'setup') {
     return (
@@ -339,6 +342,7 @@ export default function App() {
           page === 'hall' ? (
             <Hall
               deepLink={deepLink}
+              deepLinkRequiresLogin={deepLinkRequiresLogin}
               onClearDeepLink={() => {
                 history.replaceState(null, '', '/hall');
                 setDeepLink(null);
@@ -387,6 +391,7 @@ export default function App() {
         ) : (
           <Hall
             deepLink={deepLink}
+            deepLinkRequiresLogin={deepLinkRequiresLogin}
             onClearDeepLink={() => {
               history.replaceState(null, '', '/hall');
               setDeepLink(null);

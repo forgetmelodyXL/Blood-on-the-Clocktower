@@ -21,9 +21,9 @@ export function AuthShell({ title, subtitle, children, footer, testId }: Props) 
         <h1>染·钟楼谜团</h1>
         <p className="auth-tagline">数字魔典 + 通讯层：说书人掌握真相，玩家只看到自己该看到的。</p>
         <ul className="auth-points">
-          <li>游客可以直接进房，账号用于建房与跨设备回座。</li>
-          <li>昵称是桌面上的名字，邮箱只用于登录。</li>
-          <li>会话按设备管理，可疑登录可以一键退出。</li>
+          <li>房间可以随便逛，建房、入座与旁观需要登录账号。</li>
+          <li>昵称是桌面上的名字，用户名用于登录且不可修改。</li>
+          <li>邮箱可选，在玩家主页绑定后可作为第二个登录方式。</li>
         </ul>
       </aside>
       <section className="auth-panel panel" data-testid={testId}>

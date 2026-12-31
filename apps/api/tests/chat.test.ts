@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildServer, type BuiltServer } from '../src/server';
 import { startTestDatabase, type TestDatabase } from './helpers/database';
-import { cookieOf, registerAccount } from './helpers/auth';
+import { registerAccount } from './helpers/auth';
 
 let db: TestDatabase;
 let server: BuiltServer;
@@ -18,11 +18,6 @@ afterAll(async () => {
   await server?.app.close();
   await db?.stop();
 });
-
-async function guest(app: FastifyInstance, nickname: string): Promise<string> {
-  const response = await app.inject({ method: 'POST', url: '/api/session', payload: { nickname } });
-  return cookieOf(response.headers);
-}
 
 async function command(
   app: FastifyInstance,
@@ -50,26 +45,25 @@ async function dayGame(app: FastifyInstance, tag: string) {
     method: 'POST',
     url: '/api/games',
     headers: { cookie: st.cookie },
-    payload: { nickname: 'ST' },
+    payload: {},
   });
   const { gameId, roomCode } = created.json<{ gameId: string; roomCode: string }>();
 
   const seats: string[] = [];
   for (const seat of [1, 2]) {
-    const cookie = await guest(app, `P${seat}`);
+    const account = await registerAccount(app, `P${seat}`);
     await app.inject({
       method: 'POST',
       url: `/api/games/${roomCode}/join`,
-      headers: { cookie },
-      payload: { nickname: `P${seat}` },
+      headers: { cookie: account.cookie },
     });
     await app.inject({
       method: 'POST',
       url: `/api/games/${gameId}/seat`,
-      headers: { cookie },
+      headers: { cookie: account.cookie },
       payload: { seat },
     });
-    seats.push(cookie);
+    seats.push(account.cookie);
   }
 
   const dealt = await command(app, st.cookie, gameId, 'game.deal');
@@ -223,7 +217,7 @@ describe('聊天历史接口（M6）', () => {
     });
     expect(stDm.statusCode).toBe(200);
 
-    const outsider = await guest(server.app, 'OUT');
+    const outsider = (await registerAccount(server.app, 'OUT')).cookie;
     const spectatorOk = await server.app.inject({
       method: 'GET',
       url: `/api/games/${gameId}/chats?channel=spectator`,
@@ -271,26 +265,25 @@ describe('聊天历史接口（M6）', () => {
       method: 'POST',
       url: '/api/games',
       headers: { cookie: st.cookie },
-      payload: { nickname: 'ST' },
+      payload: {},
     });
     const { gameId, roomCode } = created.json<{ gameId: string; roomCode: string }>();
 
     const players: string[] = [];
     for (const seat of [1, 2]) {
-      const cookie = await guest(server.app, `N${seat}`);
+      const account = await registerAccount(server.app, `N${seat}`);
       await server.app.inject({
         method: 'POST',
         url: `/api/games/${roomCode}/join`,
-        headers: { cookie },
-        payload: { nickname: `N${seat}` },
+        headers: { cookie: account.cookie },
       });
       await server.app.inject({
         method: 'POST',
         url: `/api/games/${gameId}/seat`,
-        headers: { cookie },
+        headers: { cookie: account.cookie },
         payload: { seat },
       });
-      players.push(cookie);
+      players.push(account.cookie);
     }
     const dealt = await command(server.app, st.cookie, gameId, 'game.deal');
     expect(dealt.statusCode).toBe(200);
@@ -366,21 +359,20 @@ describe('等待厅公聊', () => {
       method: 'POST',
       url: '/api/games',
       headers: { cookie: st.cookie },
-      payload: { nickname: 'ST' },
+      payload: {},
     });
     const { gameId, roomCode } = created.json<{ gameId: string; roomCode: string }>();
 
-    const p1 = await guest(server.app, 'L1');
-    const p2 = await guest(server.app, 'L2');
-    for (const [cookie, seat, nickname] of [
-      [p1, 1, 'L1'],
-      [p2, 2, 'L2'],
+    const p1 = (await registerAccount(server.app, 'L1')).cookie;
+    const p2 = (await registerAccount(server.app, 'L2')).cookie;
+    for (const [cookie, seat] of [
+      [p1, 1],
+      [p2, 2],
     ] as const) {
       await server.app.inject({
         method: 'POST',
         url: `/api/games/${roomCode}/join`,
         headers: { cookie },
-        payload: { nickname },
       });
       await server.app.inject({
         method: 'POST',
@@ -389,7 +381,7 @@ describe('等待厅公聊', () => {
         payload: { seat },
       });
     }
-    const spectator = await guest(server.app, 'LSP');
+    const spectator = (await registerAccount(server.app, 'LSP')).cookie;
 
     for (const [cookie, text] of [
       [st.cookie, '说书人欢迎'],
