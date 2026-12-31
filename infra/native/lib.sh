@@ -541,7 +541,7 @@ sync_static() {
     cp -a "${item}" "${root}/${name}"
   done
 
-  # 3) 最后原子替换 index.html，避免 nginx 读到半个文件或短暂 600
+  # 3) 最后原子替换 index.html，避免静态服务读到半个文件或短暂 600
   tmp="${root}/.index.html.$$"
   cp "${WEB_DIST}/index.html" "${tmp}"
   chmod 644 "${tmp}"
