@@ -16,7 +16,7 @@ async function promote(userId: string): Promise<void> {
 
 /** 注册 → 提权 → 重新登录，拿到带 admin 角色的会话缓存。 */
 async function registerAdmin(nickname: string): Promise<TestAccount> {
-  const account = await registerAccount(server.app, nickname);
+  const account = await registerAccount(server.app, nickname, { exactNickname: true });
   await promote(account.userId);
   await server.app.inject({
     method: 'POST',
@@ -26,21 +26,18 @@ async function registerAdmin(nickname: string): Promise<TestAccount> {
   const login = await server.app.inject({
     method: 'POST',
     url: '/api/auth/login',
-    payload: { email: account.email, password: TEST_PASSWORD },
+    payload: { identifier: account.username, password: TEST_PASSWORD },
   });
   expect(login.statusCode).toBe(200);
   return { ...account, cookie: cookieOf(login.headers) };
 }
 
-async function createGame(
-  cookie: string,
-  nickname: string,
-): Promise<{ gameId: string; roomCode: string }> {
+async function createGame(cookie: string): Promise<{ gameId: string; roomCode: string }> {
   const response = await server.app.inject({
     method: 'POST',
     url: '/api/games',
     headers: { cookie },
-    payload: { nickname },
+    payload: {},
   });
   expect(response.statusCode).toBe(200);
   return response.json<{ gameId: string; roomCode: string }>();
@@ -52,7 +49,10 @@ beforeAll(async () => {
   server = await buildServer({ pool: db.pool });
   await server.app.ready();
   boss = await registerAdmin('boss');
-  alice = await registerAccount(server.app, 'alice');
+  alice = await registerAccount(server.app, 'alice', {
+    exactNickname: true,
+    email: 'alice@example.com',
+  });
 });
 
 afterEach(() => {
@@ -159,7 +159,7 @@ describe('超级管理员与用户管理（§2.20 / D50~D52）', () => {
     const login = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: alice.email, password: TEST_PASSWORD },
+      payload: { identifier: alice.username, password: TEST_PASSWORD },
     });
     expect(login.statusCode).toBe(401);
     expect(login.json<{ error: { code: string } }>().error.code).toBe('INVALID_CREDENTIALS');
@@ -223,7 +223,7 @@ describe('超级管理员与用户管理（§2.20 / D50~D52）', () => {
     const login = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: alice.email, password: TEST_PASSWORD },
+      payload: { identifier: alice.username, password: TEST_PASSWORD },
     });
     expect(login.statusCode).toBe(200);
     alice = { ...alice, cookie: cookieOf(login.headers) };
@@ -269,7 +269,7 @@ describe('超级管理员与用户管理（§2.20 / D50~D52）', () => {
     const login = await server.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: alice.email, password: TEST_PASSWORD },
+      payload: { identifier: alice.username, password: TEST_PASSWORD },
     });
     expect(login.statusCode).toBe(200);
     alice = { ...alice, cookie: cookieOf(login.headers) };
@@ -278,7 +278,7 @@ describe('超级管理员与用户管理（§2.20 / D50~D52）', () => {
   it('禁用玩家不踢座：座位保留，只断开会话与连接', async () => {
     const seatSt = await registerAccount(server.app, 'seat_st');
     const player = await registerAccount(server.app, 'seat_player');
-    const game = await createGame(seatSt.cookie, 'seat_st');
+    const game = await createGame(seatSt.cookie);
     const join = await server.app.inject({
       method: 'POST',
       url: `/api/rooms/${game.gameId}/join`,
@@ -336,7 +336,7 @@ describe('超级管理员与用户管理（§2.20 / D50~D52）', () => {
 
   it('说书人在进行中的对局里禁止禁用；等待中的房间随禁用结束', async () => {
     const stPlaying = await registerAccount(server.app, 'st_playing');
-    const playing = await createGame(stPlaying.cookie, 'st_playing');
+    const playing = await createGame(stPlaying.cookie);
     await db.pool.query("UPDATE games SET status = 'playing', phase = 'night' WHERE id = $1", [
       playing.gameId,
     ]);
@@ -352,7 +352,7 @@ describe('超级管理员与用户管理（§2.20 / D50~D52）', () => {
     );
 
     const stWaiting = await registerAccount(server.app, 'st_waiting');
-    const waiting = await createGame(stWaiting.cookie, 'st_waiting');
+    const waiting = await createGame(stWaiting.cookie);
     const disabled = await server.app.inject({
       method: 'POST',
       url: `/api/admin/users/${stWaiting.userId}/disable`,

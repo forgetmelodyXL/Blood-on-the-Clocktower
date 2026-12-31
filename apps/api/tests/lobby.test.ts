@@ -4,11 +4,10 @@ import type { FastifyInstance } from 'fastify';
 import type { GameSettings } from '@botc/contracts';
 import { buildServer, type BuiltServer } from '../src/server';
 import { startTestDatabase, type TestDatabase } from './helpers/database';
-import { cookieOf, registerAccount, type TestAccount } from './helpers/auth';
+import { registerAccount, type TestAccount } from './helpers/auth';
 
 let db: TestDatabase;
 let server: BuiltServer;
-/** 同一 IP 的注册限频是 5 次/小时：整个文件共用一个说书人账号。 */
 let st: TestAccount;
 
 beforeAll(async () => {
@@ -23,9 +22,9 @@ afterAll(async () => {
   await db?.stop();
 });
 
-async function guest(app: FastifyInstance, nickname: string): Promise<string> {
-  const response = await app.inject({ method: 'POST', url: '/api/session', payload: { nickname } });
-  return cookieOf(response.headers);
+/** 每个玩家都是真实账号：取消访客后不再有 `/api/session`。 */
+async function player(nickname: string): Promise<TestAccount> {
+  return registerAccount(server.app, nickname);
 }
 
 async function createRoom(
@@ -38,7 +37,7 @@ async function createRoom(
     method: 'POST',
     url: '/api/games',
     headers: { cookie: st.cookie },
-    payload: { nickname: st.nickname, settings, isTest: options.isTest },
+    payload: { settings, isTest: options.isTest },
   });
   expect(response.statusCode).toBe(200);
   return response.json<{ gameId: string; roomCode: string }>();
@@ -62,14 +61,14 @@ async function command(
 async function join(
   app: FastifyInstance,
   roomId: string,
-  options: { nickname?: string; password?: string; as?: 'seat' | 'spectator' },
-  cookie?: string,
+  options: { password?: string; as?: 'seat' | 'spectator' },
+  cookie: string,
   remoteAddress?: string,
 ) {
   return app.inject({
     method: 'POST',
     url: `/api/rooms/${roomId}/join`,
-    headers: cookie ? { cookie } : {},
+    headers: { cookie },
     payload: { as: 'seat', ...options },
     ...(remoteAddress ? { remoteAddress } : {}),
   });
@@ -184,22 +183,32 @@ describe('房间准入与口令（§2.17.3-2.17.5）', () => {
       headers: { cookie: st.cookie },
       payload: { password: '1234' },
     });
+    const a = await player('A');
 
-    const missing = await join(server.app, room.gameId, { nickname: 'A' });
+    const missing = await join(server.app, room.gameId, {}, a.cookie);
     expect(missing.statusCode).toBe(403);
     expect(errorCode(missing)).toBe('ROOM_PASSWORD_REQUIRED');
 
-    const wrong = await join(server.app, room.gameId, { nickname: 'A', password: '0000' });
+    const wrong = await join(server.app, room.gameId, { password: '0000' }, a.cookie);
     expect(wrong.statusCode).toBe(403);
     expect(errorCode(wrong)).toBe('ROOM_PASSWORD_INVALID');
 
-    const right = await join(server.app, room.gameId, { nickname: 'A', password: '1234' });
+    const right = await join(server.app, room.gameId, { password: '1234' }, a.cookie);
     expect(right.statusCode).toBe(200);
     expect(right.json<{ view: { room: { hasPassword: boolean } } }>().view.room.hasPassword).toBe(
       true,
     );
 
-    const ghost = await join(server.app, 'no-such-room', { nickname: 'A' });
+    // 取消访客：匿名加入直接 401，且不先暴露房间是否存在。
+    const anonymous = await server.app.inject({
+      method: 'POST',
+      url: `/api/rooms/${room.gameId}/join`,
+      payload: { as: 'seat' },
+    });
+    expect(anonymous.statusCode).toBe(401);
+    expect(errorCode(anonymous)).toBe('AUTH_REQUIRED');
+
+    const ghost = await join(server.app, 'no-such-room', {}, (await player('Ghost')).cookie);
     expect(ghost.statusCode).toBe(404);
     expect(errorCode(ghost)).toBe('ROOM_NOT_FOUND');
   });
@@ -212,13 +221,15 @@ describe('房间准入与口令（§2.17.3-2.17.5）', () => {
       headers: { cookie: st.cookie },
       payload: { password: 'abcd' },
     });
+    const bad = await player('bad');
+    const good = await player('good');
 
     for (let i = 0; i < 10; i += 1) {
       const attempt = await join(
         server.app,
         room.gameId,
-        { nickname: `bad${i}`, password: 'zzzz' },
-        undefined,
+        { password: 'zzzz' },
+        bad.cookie,
         '10.9.9.9',
       );
       expect(errorCode(attempt)).toBe('ROOM_PASSWORD_INVALID');
@@ -226,8 +237,8 @@ describe('房间准入与口令（§2.17.3-2.17.5）', () => {
     const blocked = await join(
       server.app,
       room.gameId,
-      { nickname: 'bad10', password: 'abcd' },
-      undefined,
+      { password: 'abcd' },
+      bad.cookie,
       '10.9.9.9',
     );
     expect(blocked.statusCode).toBe(429);
@@ -237,8 +248,8 @@ describe('房间准入与口令（§2.17.3-2.17.5）', () => {
     const other = await join(
       server.app,
       room.gameId,
-      { nickname: 'good', password: 'abcd' },
-      undefined,
+      { password: 'abcd' },
+      good.cookie,
       '10.9.9.10',
     );
     expect(other.statusCode).toBe(200);
@@ -246,36 +257,41 @@ describe('房间准入与口令（§2.17.3-2.17.5）', () => {
 
   it('满员、开局后加入与幂等就座', async () => {
     const room = await createRoom(server.app, st, { maxPlayers: 5 }, { isTest: true });
-    const players: string[] = [];
+    const players: TestAccount[] = [];
     for (let i = 1; i <= 5; i += 1) {
-      const cookie = await guest(server.app, `S${i}`);
-      const response = await join(server.app, room.gameId, { nickname: `S${i}` }, cookie);
+      const account = await player(`S${i}`);
+      const response = await join(server.app, room.gameId, {}, account.cookie);
       expect(response.statusCode).toBe(200);
-      players.push(cookie);
+      players.push(account);
     }
-    const full = await join(server.app, room.gameId, { nickname: 'S6' });
+    const full = await join(server.app, room.gameId, {}, (await player('S6')).cookie);
     expect(full.statusCode).toBe(409);
     expect(errorCode(full)).toBe('ROOM_FULL');
 
     // 同账号重复加入 → 幂等返回原座位。
-    const again = await join(server.app, room.gameId, { nickname: 'S1' }, players[0]);
+    const again = await join(server.app, room.gameId, {}, players[0]!.cookie);
     expect(again.statusCode).toBe(200);
     expect(again.json<{ alreadySeated?: boolean }>().alreadySeated).toBe(true);
 
     const dealt = await command(server.app, st.cookie, room.gameId, 'game.deal');
     expect(dealt.statusCode).toBe(200);
-    const late = await join(server.app, room.gameId, { nickname: 'S7' });
+    const late = await join(server.app, room.gameId, {}, (await player('S7')).cookie);
     expect(late.statusCode).toBe(409);
     expect(errorCode(late)).toBe('ROOM_IN_PROGRESS');
     // 开局后仍可旁观。
-    const watch = await join(server.app, room.gameId, { nickname: 'W', as: 'spectator' });
+    const watch = await join(
+      server.app,
+      room.gameId,
+      { as: 'spectator' },
+      (await player('W')).cookie,
+    );
     expect(watch.statusCode).toBe(200);
   });
 
   it('人数上限低于已入座被拒（MAX_PLAYERS_BELOW_SEATED）', async () => {
     const room = await createRoom(server.app, st, { maxPlayers: 15 });
     for (let i = 1; i <= 6; i += 1) {
-      const response = await join(server.app, room.gameId, { nickname: `C${i}` });
+      const response = await join(server.app, room.gameId, {}, (await player(`C${i}`)).cookie);
       expect(response.statusCode).toBe(200);
     }
     const view = await server.app.inject({
@@ -313,7 +329,7 @@ describe('换剧本与结束对局（§2.17 / 设计 §15）', () => {
     expect(switched.statusCode).toBe(200);
 
     for (let i = 1; i <= 2; i += 1) {
-      const response = await join(server.app, room.gameId, { nickname: `D${i}` });
+      const response = await join(server.app, room.gameId, {}, (await player(`D${i}`)).cookie);
       expect(response.statusCode).toBe(200);
     }
     expect((await command(server.app, st.cookie, room.gameId, 'game.deal')).statusCode).toBe(200);
@@ -328,7 +344,7 @@ describe('换剧本与结束对局（§2.17 / 设计 §15）', () => {
     expect(errorCode(locked)).toBe('SCRIPT_LOCKED');
 
     expect((await command(server.app, st.cookie, room.gameId, 'game.end')).statusCode).toBe(200);
-    const gone = await join(server.app, room.gameId, { nickname: 'late' });
+    const gone = await join(server.app, room.gameId, {}, (await player('late')).cookie);
     expect(gone.statusCode).toBe(404);
     expect(errorCode(gone)).toBe('ROOM_NOT_FOUND');
 
@@ -348,17 +364,14 @@ describe('换剧本与结束对局（§2.17 / 设计 §15）', () => {
       { isTest: true },
     );
     for (let i = 1; i <= 2; i += 1) {
-      expect((await join(server.app, room.gameId, { nickname: `V${i}` })).statusCode).toBe(200);
+      expect(
+        (await join(server.app, room.gameId, {}, (await player(`V${i}`)).cookie)).statusCode,
+      ).toBe(200);
     }
     expect((await command(server.app, st.cookie, room.gameId, 'game.deal')).statusCode).toBe(200);
 
-    const watcher = await guest(server.app, 'watcher');
-    const entered = await join(
-      server.app,
-      room.gameId,
-      { nickname: 'watcher', as: 'spectator' },
-      watcher,
-    );
+    const watcher = await player('watcher');
+    const entered = await join(server.app, room.gameId, { as: 'spectator' }, watcher.cookie);
     expect(entered.statusCode).toBe(200);
     const view = entered.json<{ view: Record<string, unknown> }>().view;
     expect((view.room as { spectatorVision: string }).spectatorVision).toBe('storyteller');
@@ -372,10 +385,10 @@ describe('换剧本与结束对局（§2.17 / 设计 §15）', () => {
     expect('trueRole' in seats[0]!).toBe(true);
     expect(Array.isArray(view.nightQueue)).toBe(true);
 
-    const denied = await command(server.app, watcher, room.gameId, 'phase.advance');
+    const denied = await command(server.app, watcher.cookie, room.gameId, 'phase.advance');
     expect(denied.statusCode).toBe(403);
     expect(errorCode(denied)).toBe('AUTH_FORBIDDEN');
-    const deniedVote = await command(server.app, watcher, room.gameId, 'vote.cast');
+    const deniedVote = await command(server.app, watcher.cookie, room.gameId, 'vote.cast');
     expect(errorCode(deniedVote)).toBe('AUTH_FORBIDDEN');
   });
 });

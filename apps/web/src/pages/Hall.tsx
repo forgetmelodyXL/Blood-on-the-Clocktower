@@ -8,6 +8,8 @@ import { textOf } from '../lib/errorCodes';
 interface Props {
   /** `/g/:code` 或 `?room=CODE` 深链：打开对应房间详情，由详情里的按钮决定加入或旁观。 */
   deepLink: string | null;
+  /** `/g/:code` 属于"直接打开房间页"：未登录先去登录，登录后回原地址。 */
+  deepLinkRequiresLogin: boolean;
   onClearDeepLink: () => void;
   onEnter: (gameId: string, view: GameView) => void;
   onNavigate: (path: string) => void;
@@ -39,9 +41,14 @@ function availabilityOf(room: api.RoomSummary): { text: string; warn: boolean } 
 }
 
 /** 大厅（§2.17 / 设计 §15.2）：先浏览再进详情，加入动作只在详情底部。 */
-export function Hall({ deepLink, onClearDeepLink, onEnter, onNavigate }: Props) {
+export function Hall({
+  deepLink,
+  deepLinkRequiresLogin,
+  onClearDeepLink,
+  onEnter,
+  onNavigate,
+}: Props) {
   const [me, setMe] = useState<api.AuthUser | null>(null);
-  const [nickname, setNickname] = useState(() => localStorage.getItem('botc.nickname') ?? '');
   const [rooms, setRooms] = useState<api.RoomSummary[] | null>(null);
   const [stale, setStale] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
@@ -66,21 +73,29 @@ export function Hall({ deepLink, onClearDeepLink, onEnter, onNavigate }: Props) 
 
   useEffect(() => {
     void api.authMe().then((result) => {
-      if (result.ok) {
-        setMe(result.user);
-        if (result.user.kind === 'account') setNickname(result.user.nickname);
-      }
+      if (result.ok) setMe(result.user);
     });
     void refresh();
   }, [refresh]);
 
   // 房间深链：直接按房间码取详情（不依赖列表是否已翻到这一页），加入仍走详情按钮。
+  // `/g/:code` 是需要登录的房间页：匿名先跳登录，登录后由 `next` 回到原地址。
   useEffect(() => {
     if (!deepLink) return;
     let alive = true;
     setError(null);
     setDetailBusy(true);
-    void api.getRoomByCode(deepLink).then((result) => {
+    void (async () => {
+      if (deepLinkRequiresLogin) {
+        const auth = await api.authMe();
+        if (!alive) return;
+        if (!auth.ok) {
+          onNavigate(`/login?next=${encodeURIComponent(`/g/${deepLink}`)}`);
+          return;
+        }
+        setMe(auth.user);
+      }
+      const result = await api.getRoomByCode(deepLink);
       if (!alive) return;
       setDetailBusy(false);
       if (!result.ok) {
@@ -91,11 +106,11 @@ export function Hall({ deepLink, onClearDeepLink, onEnter, onNavigate }: Props) 
       setPassword('');
       setPasswordError(null);
       setDetail(result.room);
-    });
+    })();
     return () => {
       alive = false;
     };
-  }, [deepLink]);
+  }, [deepLink, deepLinkRequiresLogin, onNavigate]);
 
   const openDetail = async (room: api.RoomSummary) => {
     setError(null);
@@ -120,17 +135,26 @@ export function Hall({ deepLink, onClearDeepLink, onEnter, onNavigate }: Props) 
     if (deepLink) onClearDeepLink();
   };
 
+  const ensureAccount = async (): Promise<api.AuthUser | null> => {
+    if (me) return me;
+    const result = await api.authMe();
+    if (!result.ok) return null;
+    setMe(result.user);
+    return result.user;
+  };
+
   const join = async (as: 'seat' | 'spectator', secret: string | null) => {
     if (!detail) return;
-    if (!me && !nickname.trim()) {
-      setError('请先设置昵称');
+    const current = await ensureAccount();
+    if (!current) {
+      // 加入座位/旁观都需要登录；登录后回到这个房间页。
+      onNavigate(`/login?next=${encodeURIComponent(`/g/${detail.roomCode}`)}`);
       return;
     }
     setDetailBusy(true);
     setError(null);
     const result = await api.joinRoom(detail.id, {
       as,
-      nickname: nickname.trim() || undefined,
       ...(secret ? { password: secret } : {}),
     });
     setDetailBusy(false);
@@ -140,10 +164,13 @@ export function Hall({ deepLink, onClearDeepLink, onEnter, onNavigate }: Props) 
         setPasswordOpen(true);
         return;
       }
+      if (result.error.code === 'AUTH_REQUIRED') {
+        onNavigate(`/login?next=${encodeURIComponent(`/g/${detail.roomCode}`)}`);
+        return;
+      }
       setError(textOf(result.error));
       return;
     }
-    if (result.ok && !me) localStorage.setItem('botc.nickname', nickname.trim());
     setPasswordOpen(false);
     setPasswordError(null);
     history.replaceState(null, '', `/g/${result.roomCode}`);
@@ -201,14 +228,17 @@ export function Hall({ deepLink, onClearDeepLink, onEnter, onNavigate }: Props) 
               用户管理
             </button>
           ) : null}
-          {me?.kind === 'account' ? (
+          {me ? (
             <button type="button" className="btn btn-ghost" onClick={() => onNavigate('/me')}>
               {me.nickname}
             </button>
-          ) : me ? (
-            <span className="panel-hint">游客 · {me.nickname}</span>
           ) : (
-            <button type="button" className="btn btn-ghost" onClick={() => onNavigate('/login')}>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              data-testid="hall-login"
+              onClick={() => onNavigate('/login')}
+            >
               登录
             </button>
           )}
@@ -257,7 +287,11 @@ export function Hall({ deepLink, onClearDeepLink, onEnter, onNavigate }: Props) 
           type="button"
           className="btn btn-primary btn-sm"
           data-testid="hall-create"
-          onClick={() => onNavigate('/create')}
+          onClick={() => {
+            void ensureAccount().then((current) =>
+              onNavigate(current ? '/create' : '/login?next=%2Fcreate'),
+            );
+          }}
         >
           创建房间
         </button>
@@ -280,7 +314,11 @@ export function Hall({ deepLink, onClearDeepLink, onEnter, onNavigate }: Props) 
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            onClick={() => onNavigate('/create')}
+            onClick={() => {
+              void ensureAccount().then((current) =>
+                onNavigate(current ? '/create' : '/login?next=%2Fcreate'),
+              );
+            }}
           >
             创建房间
           </button>
@@ -450,16 +488,9 @@ export function Hall({ deepLink, onClearDeepLink, onEnter, onNavigate }: Props) 
             ) : null}
 
             {!me ? (
-              <label className="field">
-                <span>昵称</span>
-                <input
-                  data-testid="hall-nickname"
-                  value={nickname}
-                  maxLength={16}
-                  onChange={(event) => setNickname(event.target.value)}
-                  placeholder="你的昵称"
-                />
-              </label>
+              <p className="panel-hint" data-testid="room-login-hint">
+                加入座位或旁观需要先登录；登录后会回到这个房间。
+              </p>
             ) : null}
 
             {error ? (

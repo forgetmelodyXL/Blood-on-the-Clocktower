@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { registerViaUi } from './helpers/accounts';
+import { registerViaApi, registerViaUi, uniqueNickname } from './helpers/accounts';
 
 test.setTimeout(150_000);
 
@@ -10,8 +10,8 @@ async function openStoryteller(browser: Browser, nickname: string) {
   await expect(page.getByTestId('hall-create')).toBeVisible();
   const stamp = Date.now().toString(36);
   await registerViaUi(page, {
-    nickname: `${nickname}${stamp}`.slice(0, 16),
-    email: `ui_${stamp}@example.com`,
+    nickname: `${nickname}${stamp}`.slice(0, 20),
+    username: `ui_${stamp}`.slice(0, 20),
   });
   await page.getByTestId('hall-create').click();
   await expect(page.getByTestId('create-room')).toBeEnabled();
@@ -40,14 +40,14 @@ async function deal(st: Page) {
 async function joinRoom(browser: Browser, roomCode: string, nickname: string, seat: number) {
   const context = await browser.newContext();
   const page = await context.newPage();
+  const account = await registerViaApi(context, { nickname: uniqueNickname(nickname) });
   await page.goto(`/g/${roomCode}`);
   await expect(page.getByTestId('room-detail')).toBeVisible();
-  await page.getByTestId('hall-nickname').fill(nickname);
   await page.getByTestId('room-join').click();
   await expect(page.getByTestId('phase')).toHaveText('大厅');
   // 加入即由服务端分配最低空位，不再需要额外点空座。
-  await expect(page.getByTestId(`seat-${seat}`)).toContainText(nickname);
-  return { page, context };
+  await expect(page.getByTestId(`seat-${seat}`)).toContainText(account.nickname);
+  return { page, context, nickname: account.nickname };
 }
 
 async function advanceUntil(page: Page, target: string) {
@@ -78,7 +78,7 @@ test('P0 界面：双视角 / 座位角标 / 夜序 / 实时计票 / 频道 / �
 
   const p1 = await joinRoom(browser, roomCode, '玩家甲', 1);
   const p2 = await joinRoom(browser, roomCode, '玩家乙', 2);
-  await expect(st.page.getByTestId('seat-1')).toContainText('玩家甲');
+  await expect(st.page.getByTestId('seat-1')).toContainText(p1.nickname);
 
   // 等待厅公聊：已就座玩家发言，说书人同一频道可见。
   await p1.page.getByTestId('chat-input').fill('等待厅报到');
@@ -91,7 +91,7 @@ test('P0 界面：双视角 / 座位角标 / 夜序 / 实时计票 / 频道 / �
   const resumed = await p2.context.newPage();
   await resumed.goto(`/?room=${roomCode}`);
   await expect(resumed.getByTestId('room-detail')).toBeVisible();
-  // 同会话已有游客身份：直接重新加入即回到原座位，不再填昵称。
+  // 同一账号重进：服务端按 userId 恢复原座位，不再填昵称。
   await resumed.getByTestId('room-join').click();
   await expect(resumed.getByTestId('phase')).toHaveText('大厅');
   const p2page = resumed;
@@ -357,10 +357,8 @@ test('结束对局：ST 专属终态，结束后非参与者可查看日志、�
   expect(rejected.status()).toBe(409);
 
   // 非参与者（另一个登录用户）打开日志页：可读公共条目，不出现 403 卡。
-  // 用游客会话而不是注册账号：注册有「每 IP 5 次/小时」限流，整条 e2e 不该消耗额度。
   const outsider = await browser.newContext();
-  const guest = await outsider.request.post('/api/session', { data: { nickname: '路人' } });
-  expect(guest.ok()).toBeTruthy();
+  await registerViaApi(outsider, { nickname: uniqueNickname('路人') });
   const page = await outsider.newPage();
   await page.goto(`/g/${roomCode}/log`);
   await expect(page.getByTestId('log-entry').first()).toBeVisible();

@@ -54,6 +54,7 @@ export function Me({ onNavigate }: Props) {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordErrors, setPasswordErrors] = useState<FieldErrors>({});
   const [bindEmailValue, setBindEmailValue] = useState('');
+  const [bindPassword, setBindPassword] = useState('');
   const [bindError, setBindError] = useState<string | null>(null);
   const [confirmOthers, setConfirmOthers] = useState(false);
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
@@ -88,7 +89,7 @@ export function Me({ onNavigate }: Props) {
 
   const saveNickname = async () => {
     const name = nickname.trim();
-    if (name.length < 2 || name.length > 16) {
+    if ([...name].length < 1 || [...name].length > 20) {
       setNickErrors({ nickname: AUTH_COPY.nicknameRule });
       return;
     }
@@ -145,15 +146,26 @@ export function Me({ onNavigate }: Props) {
       setBindError(AUTH_COPY.emailRule);
       return;
     }
+    if (!bindPassword) {
+      setBindError(AUTH_COPY.required);
+      return;
+    }
     setBusy(true);
     setBindError(null);
     try {
-      const result = await api.bindEmail(bindEmailValue.trim());
+      const result = await api.bindEmail(bindEmailValue.trim(), bindPassword);
       if (!result.ok) {
-        setBindError(result.error.code === 'EMAIL_TAKEN' ? '该邮箱已注册' : textOf(result.error));
+        setBindError(
+          result.error.code === 'EMAIL_TAKEN'
+            ? '该邮箱已注册'
+            : result.error.code === 'INVALID_CREDENTIALS'
+              ? '当前密码不正确'
+              : textOf(result.error),
+        );
         return;
       }
       setBindEmailValue('');
+      setBindPassword('');
       setNotice(AUTH_COPY.emailBound);
       await load();
     } finally {
@@ -252,13 +264,8 @@ export function Me({ onNavigate }: Props) {
           </div>
           <h2 data-testid="account-nickname">{profile.nickname}</h2>
           <div className="account-badges">
-            {profile.kind === 'account' ? (
-              <Badge tone="success">账号</Badge>
-            ) : (
-              <Badge tone="warning">游客</Badge>
-            )}
+            <Badge tone="success">账号</Badge>
             {profile.role === 'admin' ? <Badge tone="accent">管理员</Badge> : null}
-            {profile.needsEmail ? <Badge tone="warning">待补邮箱</Badge> : null}
           </div>
           <dl className="kv-grid account-facts">
             <dt>注册时间</dt>
@@ -303,14 +310,14 @@ export function Me({ onNavigate }: Props) {
             </section>
           ) : null}
 
-          {profile.needsEmail ? (
+          {profile.email === null ? (
             <section className="panel" data-testid="bind-email-card">
               <header className="panel-head">
-                <h3>补充邮箱</h3>
-                <Badge tone="warning">旧账号迁移</Badge>
+                <h3>绑定邮箱</h3>
+                <Badge tone="info">可选</Badge>
               </header>
               <p className="panel-hint">
-                你使用的是旧版用户名账号。绑定邮箱后即可用邮箱登录，且邮箱不可修改。
+                绑定后可以用邮箱登录，邮箱全局唯一且不可自行换绑。R1 不发送验证邮件。
               </p>
               <label className="field">
                 <span>邮箱</span>
@@ -322,6 +329,16 @@ export function Me({ onNavigate }: Props) {
                   onChange={(event) => setBindEmailValue(event.target.value)}
                 />
                 {bindError ? <span className="hint-danger">{bindError}</span> : null}
+              </label>
+              <label className="field">
+                <span>当前密码</span>
+                <input
+                  data-testid="bind-email-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={bindPassword}
+                  onChange={(event) => setBindPassword(event.target.value)}
+                />
               </label>
               <button
                 type="button"
@@ -335,18 +352,6 @@ export function Me({ onNavigate }: Props) {
             </section>
           ) : null}
 
-          {profile.kind === 'guest' ? (
-            <UpgradeCard
-              nickname={profile.nickname}
-              busy={busy}
-              onUpgraded={async (issued) => {
-                setRecoveryCode(issued);
-                setSaved(false);
-                await load();
-              }}
-            />
-          ) : null}
-
           <section className="panel" data-testid="profile-card">
             <header className="panel-head">
               <h3>个人资料</h3>
@@ -356,7 +361,7 @@ export function Me({ onNavigate }: Props) {
               <input
                 data-testid="nickname-input"
                 value={nickname}
-                maxLength={16}
+                maxLength={20}
                 onChange={(event) => setNickname(event.target.value)}
               />
               {nickErrors.nickname ? (
@@ -364,8 +369,20 @@ export function Me({ onNavigate }: Props) {
                   {nickErrors.nickname}
                 </span>
               ) : (
-                <span className="hint">2–16 个字符，全局唯一；改名后旧昵称会被释放。</span>
+                <span className="hint">1–20 个字符，全局唯一；改名后旧昵称会被释放。</span>
               )}
+            </label>
+            <label className="field">
+              <span>
+                用户名 <Badge tone="neutral">只读</Badge>
+              </span>
+              <input
+                data-testid="username-readonly"
+                value={profile.username ?? '—'}
+                readOnly
+                aria-readonly="true"
+              />
+              <span className="hint">用于登录，注册后不可修改。</span>
             </label>
             <label className="field">
               <span>
@@ -393,67 +410,65 @@ export function Me({ onNavigate }: Props) {
             </button>
           </section>
 
-          {profile.kind === 'account' ? (
-            <section className="panel" data-testid="password-card">
-              <header className="panel-head">
-                <h3>修改密码</h3>
-              </header>
-              <label className="field">
-                <span>当前密码</span>
-                <input
-                  data-testid="current-password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={currentPassword}
-                  onChange={(event) => setCurrentPassword(event.target.value)}
-                />
-                {passwordErrors.current ? (
-                  <span className="hint-danger" data-testid="password-error">
-                    {passwordErrors.current}
-                  </span>
-                ) : null}
-              </label>
-              <label className="field">
-                <span>新密码</span>
-                <input
-                  data-testid="new-password"
-                  type="password"
-                  autoComplete="new-password"
-                  value={newPassword}
-                  onChange={(event) => setNewPassword(event.target.value)}
-                />
-                {passwordErrors.password ? (
-                  <span className="hint-danger">{passwordErrors.password}</span>
-                ) : (
-                  <span className="hint">{AUTH_COPY.passwordHint}</span>
-                )}
-              </label>
-              <label className="field">
-                <span>确认新密码</span>
-                <input
-                  data-testid="confirm-password"
-                  type="password"
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
-                />
-                {passwordErrors.confirm ? (
-                  <span className="hint-danger">{passwordErrors.confirm}</span>
-                ) : null}
-              </label>
-              {passwordErrors.form ? <p className="error-note">{passwordErrors.form}</p> : null}
-              <button
-                type="button"
-                className="btn btn-primary"
-                data-testid="password-save"
-                disabled={busy}
-                onClick={() => void savePassword()}
-              >
-                修改密码
-              </button>
-              <p className="panel-hint">修改成功后其他设备会退出登录，当前设备保持登录。</p>
-            </section>
-          ) : null}
+          <section className="panel" data-testid="password-card">
+            <header className="panel-head">
+              <h3>修改密码</h3>
+            </header>
+            <label className="field">
+              <span>当前密码</span>
+              <input
+                data-testid="current-password"
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(event) => setCurrentPassword(event.target.value)}
+              />
+              {passwordErrors.current ? (
+                <span className="hint-danger" data-testid="password-error">
+                  {passwordErrors.current}
+                </span>
+              ) : null}
+            </label>
+            <label className="field">
+              <span>新密码</span>
+              <input
+                data-testid="new-password"
+                type="password"
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+              />
+              {passwordErrors.password ? (
+                <span className="hint-danger">{passwordErrors.password}</span>
+              ) : (
+                <span className="hint">{AUTH_COPY.passwordHint}</span>
+              )}
+            </label>
+            <label className="field">
+              <span>确认新密码</span>
+              <input
+                data-testid="confirm-password"
+                type="password"
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+              />
+              {passwordErrors.confirm ? (
+                <span className="hint-danger">{passwordErrors.confirm}</span>
+              ) : null}
+            </label>
+            {passwordErrors.form ? <p className="error-note">{passwordErrors.form}</p> : null}
+            <button
+              type="button"
+              className="btn btn-primary"
+              data-testid="password-save"
+              disabled={busy}
+              onClick={() => void savePassword()}
+            >
+              修改密码
+            </button>
+            <p className="panel-hint">修改成功后其他设备会退出登录，当前设备保持登录。</p>
+          </section>
 
           {profile.role === 'admin' ? (
             <section className="panel" data-testid="admin-entry-card">
@@ -546,89 +561,5 @@ export function Me({ onNavigate }: Props) {
         </div>
       </div>
     </main>
-  );
-}
-
-interface UpgradeProps {
-  nickname: string;
-  busy: boolean;
-  onUpgraded: (recoveryCode: string) => Promise<void>;
-}
-
-/** 游客升级：同一行 UPDATE，不换 user_id（§2.15.1）。 */
-function UpgradeCard({ nickname, busy, onUpgraded }: UpgradeProps) {
-  const [name, setName] = useState(nickname);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [errors, setErrors] = useState<FieldErrors>({});
-
-  const submit = async () => {
-    const next: FieldErrors = {};
-    if (name.trim().length < 2 || name.trim().length > 16) next.nickname = AUTH_COPY.nicknameRule;
-    if (!isEmail(email)) next.email = AUTH_COPY.emailRule;
-    if (password.length < 10) next.password = AUTH_COPY.passwordRule;
-    setErrors(next);
-    if (Object.keys(next).length > 0) return;
-    const result = await api.upgrade(name.trim(), email.trim(), password);
-    if (!result.ok) {
-      if (result.error.code === 'NICKNAME_TAKEN') setErrors({ nickname: '该昵称已被使用' });
-      else if (result.error.code === 'EMAIL_TAKEN') setErrors({ email: '该邮箱已注册' });
-      else setErrors({ form: textOf(result.error) });
-      return;
-    }
-    setPassword('');
-    await onUpgraded(result.recoveryCode);
-  };
-
-  return (
-    <section className="panel" data-testid="upgrade-card">
-      <header className="panel-head">
-        <h3>升级为账号</h3>
-        <Badge tone="info">游客</Badge>
-      </header>
-      <p className="panel-hint">{AUTH_COPY.guestUpgradeHint}</p>
-      <label className="field">
-        <span>昵称</span>
-        <input
-          data-testid="upgrade-nickname"
-          value={name}
-          maxLength={16}
-          onChange={(event) => setName(event.target.value)}
-        />
-        {errors.nickname ? <span className="hint-danger">{errors.nickname}</span> : null}
-      </label>
-      <label className="field">
-        <span>邮箱</span>
-        <input
-          data-testid="upgrade-email"
-          type="email"
-          autoComplete="email"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-        />
-        {errors.email ? <span className="hint-danger">{errors.email}</span> : null}
-      </label>
-      <label className="field">
-        <span>密码</span>
-        <input
-          data-testid="upgrade-password"
-          type="password"
-          autoComplete="new-password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-        />
-        {errors.password ? <span className="hint-danger">{errors.password}</span> : null}
-      </label>
-      {errors.form ? <p className="error-note">{errors.form}</p> : null}
-      <button
-        type="button"
-        className="btn btn-primary"
-        data-testid="upgrade-submit"
-        disabled={busy}
-        onClick={() => void submit()}
-      >
-        升级并设置凭据
-      </button>
-    </section>
   );
 }

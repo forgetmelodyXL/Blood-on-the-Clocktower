@@ -19,17 +19,13 @@ export function AccountPanel({ me, next, onNavigate }: Props) {
     <section className="panel auth-card" data-testid="account-panel">
       <header className="panel-head">
         <h3>账号</h3>
-        {me?.kind === 'account' ? <Badge tone="success">已登录</Badge> : null}
+        {me ? <Badge tone="success">已登录</Badge> : null}
       </header>
       <p className="auth-state" data-testid="account-state">
-        {me?.kind === 'account'
-          ? `已登录：${me.nickname}${me.email ? `（${me.email}）` : ''}`
-          : me?.kind === 'guest'
-            ? COPY.guestHint
-            : COPY.anonymousHint}
+        {me ? `已登录：${me.nickname}${me.email ? `（${me.email}）` : ''}` : COPY.authRequired}
       </p>
 
-      {me?.kind === 'account' ? (
+      {me ? (
         <button
           type="button"
           className="btn btn-primary btn-block"
@@ -58,9 +54,7 @@ export function AccountPanel({ me, next, onNavigate }: Props) {
           </button>
         </div>
       )}
-      {me?.kind !== 'account' ? (
-        <p className="panel-hint">游客可入座打完一整局；建房与私有剧本需要账号。</p>
-      ) : (
+      {me ? (
         <button
           type="button"
           className="btn btn-ghost btn-sm"
@@ -69,6 +63,8 @@ export function AccountPanel({ me, next, onNavigate }: Props) {
         >
           会话与设备
         </button>
+      ) : (
+        <p className="panel-hint">建房、入座与旁观都需要登录账号；大厅与房间详情可匿名浏览。</p>
       )}
     </section>
   );

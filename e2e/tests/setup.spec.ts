@@ -62,6 +62,8 @@ test.beforeAll(async () => {
       NODE_ENV: 'production',
       BOTC_DATA_DIR: dataDir,
       SETUP_PORT: String(port),
+      // 安装/验收模式：允许通过 `IP:端口/setup` 打开，口令仍只认请求头。
+      SETUP_HOST: '0.0.0.0',
       WEB_DIST,
       LOG_LEVEL: 'error',
     },
@@ -119,7 +121,7 @@ test('首次安装四步：口令 → 测试连接 → 建库迁移 → 管理�
   await expect(page.getByTestId('setup-admin')).toBeVisible({ timeout: 90_000 });
 
   await page.getByTestId('setup-admin-nickname').fill('安装管理员');
-  await page.getByTestId('setup-admin-email').fill(`setup_${Date.now()}@example.com`);
+  await page.getByTestId('setup-admin-username').fill('root_admin');
   await page.getByTestId('setup-admin-password').fill('correct-horse-9');
   await page.getByTestId('setup-admin-confirm').fill('correct-horse-9');
   await page.getByTestId('setup-admin-submit').click();

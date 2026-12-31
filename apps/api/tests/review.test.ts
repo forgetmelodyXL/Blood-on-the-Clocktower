@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { buildServer, type BuiltServer } from '../src/server';
 import { startTestDatabase, type TestDatabase } from './helpers/database';
-import { cookieOf, registerAccount } from './helpers/auth';
+import { registerAccount } from './helpers/auth';
 
 let db: TestDatabase;
 let server: BuiltServer;
@@ -28,22 +28,17 @@ describe('复盘导出接口（M5）', () => {
       method: 'POST',
       url: '/api/games',
       headers: { cookie: stCookie },
-      payload: { nickname: 'ST' },
+      payload: {},
     });
     const createdBody = created.json<{ gameId: string; roomCode: string }>();
     const gameId = createdBody.gameId;
 
-    const p1Session = await server.app.inject({
-      method: 'POST',
-      url: '/api/session',
-      payload: { nickname: 'P1' },
-    });
-    const p1Cookie = cookieOf(p1Session.headers);
+    const p1 = await registerAccount(server.app, 'P1');
+    const p1Cookie = p1.cookie;
     const joined = await server.app.inject({
       method: 'POST',
       url: `/api/games/${createdBody.roomCode}/join`,
       headers: { cookie: p1Cookie },
-      payload: { nickname: 'P1' },
     });
     expect(joined.statusCode).toBe(200);
     await server.app.inject({
@@ -54,17 +49,12 @@ describe('复盘导出接口（M5）', () => {
     });
 
     // 第二名玩家：发牌至少需要 2 人。
-    const p2Session = await server.app.inject({
-      method: 'POST',
-      url: '/api/session',
-      payload: { nickname: 'P2' },
-    });
-    const p2Cookie = cookieOf(p2Session.headers);
+    const p2 = await registerAccount(server.app, 'P2');
+    const p2Cookie = p2.cookie;
     await server.app.inject({
       method: 'POST',
       url: `/api/games/${createdBody.roomCode}/join`,
       headers: { cookie: p2Cookie },
-      payload: { nickname: 'P2' },
     });
     await server.app.inject({
       method: 'POST',
@@ -105,15 +95,10 @@ describe('复盘导出接口（M5）', () => {
     expect(forbidden.json<{ error: { code: string } }>().error.code).toBe('AUTH_FORBIDDEN');
 
     // 未入局用户（旁观）不能导出。
-    const outsiderSession = await server.app.inject({
-      method: 'POST',
-      url: '/api/session',
-      payload: { nickname: 'OUT' },
-    });
     const outsider = await server.app.inject({
       method: 'GET',
       url: `/api/games/${gameId}/review`,
-      headers: { cookie: cookieOf(outsiderSession.headers) },
+      headers: { cookie: (await registerAccount(server.app, 'OUT')).cookie },
     });
     expect(outsider.statusCode).toBe(403);
 

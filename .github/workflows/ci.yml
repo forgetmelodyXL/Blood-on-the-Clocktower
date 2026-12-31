@@ -168,7 +168,7 @@ jobs:
       # 注册限流默认 5 次/小时/IP（生产默认值不动，只放宽 CI）：
       # 全量用例本身要 4 次注册，失败重试（retries=1）会打满额度，
       # 后续用例就变成 429「未登录」，把真实失败原因盖掉。
-      AUTH_REGISTER_RATE_LIMIT: '20'
+      AUTH_REGISTER_RATE_LIMIT: '200'
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

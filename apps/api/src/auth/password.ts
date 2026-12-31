@@ -121,18 +121,34 @@ export async function verifyPassword(hash: string | null, password: string): Pro
   });
 }
 
-export function validatePassword(password: string): EngineError | null {
-  if (password.length < PASSWORD_MIN) {
+export function validatePassword(
+  password: string,
+  identity: { username?: string | null; email?: string | null } = {},
+): EngineError | null {
+  const length = [...password].length;
+  if (length < PASSWORD_MIN) {
     return {
       code: 'WEAK_PASSWORD',
       message: `密码至少 ${PASSWORD_MIN} 位`,
     };
   }
-  if (password.length > PASSWORD_MAX) {
+  if (length > PASSWORD_MAX) {
     return { code: 'WEAK_PASSWORD', message: `密码最多 ${PASSWORD_MAX} 位` };
   }
-  if (WEAK_PASSWORDS.has(password.toLowerCase())) {
+  if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+    return { code: 'WEAK_PASSWORD', message: '密码需同时包含字母与数字' };
+  }
+  const lower = password.toLowerCase();
+  if (WEAK_PASSWORDS.has(lower)) {
     return { code: 'WEAK_PASSWORD', message: '密码过于常见，请换一个' };
+  }
+  // 用户名/邮箱前缀不能出现在密码里：太短的片段（<3）会造成大面积误杀，忽略。
+  const fragments = [
+    identity.username?.trim().toLowerCase(),
+    identity.email?.split('@')[0]?.trim().toLowerCase(),
+  ].filter((item): item is string => typeof item === 'string' && item.length >= 3);
+  if (fragments.some((fragment) => lower.includes(fragment))) {
+    return { code: 'WEAK_PASSWORD', message: '密码不能包含用户名或邮箱前缀' };
   }
   return null;
 }

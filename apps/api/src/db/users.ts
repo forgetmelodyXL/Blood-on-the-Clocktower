@@ -7,10 +7,12 @@ export type UserRole = 'user' | 'admin';
 export interface StoredUser {
   userId: string;
   nickname: string;
+  /** 登录名：账号必有（登记后不可改）；游客/机器人为 null。 */
+  username: string | null;
   kind: UserKind;
-  /** 规范化后的小写邮箱；游客/机器人/旧账号为 null。 */
+  /** 规范化后的小写邮箱；游客/机器人/未绑定为 null。 */
   email: string | null;
-  /** 本期不验证邮箱（D35），注册恒为 false；字段保留供未来投递任务使用。 */
+  /** 本期不验证邮箱（D35），注册/绑定恒为 false；字段保留供未来投递任务使用。 */
   emailVerified: boolean;
   /** 管理权限（§2.20.1）：首个 admin 由 setup 创建，本期没有授予接口。 */
   role: UserRole;
@@ -52,6 +54,7 @@ function toUser(row: UserRow): StoredUser {
   return {
     userId: row.id,
     nickname: row.nickname,
+    username: row.username,
     kind: row.kind,
     email: row.email,
     emailVerified: row.email_verified_at !== null,
@@ -74,8 +77,8 @@ export function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
- * 身份只有一张表（§2.15.1）：游客是"没有凭据的行"，
- * 升级为账号是 UPDATE 同一行，保证 seats/scripts 的历史归属不丢。
+ * 身份只有一张表（§2.15.1）：`kind` 区分 account / guest / bot。
+ * R1 起不再创建游客账号；历史 guest 行保留，用于座位与历史对局的归属展示。
  */
 export class UserRepository {
   constructor(private readonly pool: PgPool) {}
@@ -102,7 +105,7 @@ export class UserRepository {
     return row ? toCredential(row) : null;
   }
 
-  /** 仅两段式迁移第一段使用：旧 username 账号用旧用户名登录，登录后强制补邮箱。 */
+  /** 登录名大小写不敏感；`users_account_username_key` 保证账号内唯一。 */
   async findCredentialByUsername(username: string): Promise<CredentialRow | null> {
     const result = await this.pool.query<UserRow>(
       'SELECT * FROM users WHERE lower(username) = lower($1)',
@@ -122,21 +125,29 @@ export class UserRepository {
 
   /**
    * 昵称唯一只约束账号；`excludeUserId` 用于改名时排除自己。
-   * `includeUnbound` 用于补邮箱前的旧账号：索引覆盖不到它们，改名/绑定时要应用层补查。
+   * 账号不再要求先绑定邮箱，唯一索引覆盖全部 account。
    */
-  async nicknameTaken(
-    nickname: string,
-    excludeUserId: string | null = null,
-    includeUnbound = false,
-  ): Promise<boolean> {
+  async nicknameTaken(nickname: string, excludeUserId: string | null = null): Promise<boolean> {
     const result = await this.pool.query(
       `SELECT 1 FROM users
         WHERE lower(nickname) = lower($1)
           AND kind = 'account'
-          AND (email IS NOT NULL OR $3::boolean)
           AND ($2::text IS NULL OR id <> $2)
         LIMIT 1`,
-      [nickname, excludeUserId, includeUnbound],
+      [nickname, excludeUserId],
+    );
+    return result.rowCount !== null && result.rowCount > 0;
+  }
+
+  /** 登录名唯一同样只约束账号（游客/机器人没有登录名）。 */
+  async usernameTaken(username: string, excludeUserId: string | null = null): Promise<boolean> {
+    const result = await this.pool.query(
+      `SELECT 1 FROM users
+        WHERE lower(username) = lower($1)
+          AND kind = 'account'
+          AND ($2::text IS NULL OR id <> $2)
+        LIMIT 1`,
+      [username, excludeUserId],
     );
     return result.rowCount !== null && result.rowCount > 0;
   }
@@ -162,24 +173,6 @@ export class UserRepository {
     };
   }
 
-  async createGuest(nickname: string): Promise<StoredUser> {
-    const userId = randomUUID();
-    await this.pool.query('INSERT INTO users (id, nickname, kind) VALUES ($1, $2, $3)', [
-      userId,
-      nickname,
-      'guest',
-    ]);
-    return {
-      userId,
-      nickname,
-      kind: 'guest',
-      email: null,
-      emailVerified: false,
-      role: 'user',
-      disabledAt: null,
-    };
-  }
-
   /** 机器人没有凭据、不可登录，只用于座位归属与统计排除（§2.16.4）。 */
   async createBot(nickname: string): Promise<StoredUser> {
     const userId = randomUUID();
@@ -191,6 +184,7 @@ export class UserRepository {
     return {
       userId,
       nickname,
+      username: null,
       kind: 'bot',
       email: null,
       emailVerified: false,
@@ -199,9 +193,11 @@ export class UserRepository {
     };
   }
 
+  /** 注册账号：用户名必填，邮箱留空（个人主页再绑定）。 */
   async createAccount(input: {
     nickname: string;
-    email: string;
+    username: string;
+    email?: string | null;
     passwordHash: string | null;
     recoveryCodeHash: string | null;
     /** 只有 setup 创建首个管理员时用 `admin`；注册一律 `user`。 */
@@ -209,51 +205,37 @@ export class UserRepository {
   }): Promise<StoredUser> {
     const userId = randomUUID();
     const role = input.role ?? 'user';
+    const email = input.email ?? null;
     await this.pool.query(
-      `INSERT INTO users (id, nickname, kind, email, password_hash, recovery_code_hash, role, last_login_at)
-       VALUES ($1, $2, 'account', $3, $4, $5, $6, now())`,
-      [userId, input.nickname, input.email, input.passwordHash, input.recoveryCodeHash, role],
+      `INSERT INTO users (id, nickname, username, kind, email, password_hash, recovery_code_hash, role, last_login_at)
+       VALUES ($1, $2, $3, 'account', $4, $5, $6, $7, now())`,
+      [
+        userId,
+        input.nickname,
+        input.username,
+        email,
+        input.passwordHash,
+        input.recoveryCodeHash,
+        role,
+      ],
     );
     return {
       userId,
       nickname: input.nickname,
+      username: input.username,
       kind: 'account',
-      email: input.email,
+      email,
       emailVerified: false,
       role,
       disabledAt: null,
     };
   }
 
-  /** 游客升级：同一行补昵称/邮箱/凭据，`id` 不变（座位/剧本/历史对局全部保留）。 */
-  async upgradeToAccount(
-    userId: string,
-    input: {
-      nickname: string;
-      email: string;
-      passwordHash: string;
-      recoveryCodeHash: string;
-    },
-  ): Promise<StoredUser> {
-    const result = await this.pool.query<UserRow>(
-      `UPDATE users
-          SET kind = 'account', nickname = $2, email = $3, username = NULL,
-              password_hash = $4, recovery_code_hash = $5,
-              locked_until = NULL, last_login_at = now()
-        WHERE id = $1
-        RETURNING *`,
-      [userId, input.nickname, input.email, input.passwordHash, input.recoveryCodeHash],
-    );
-    const row = result.rows[0];
-    if (!row) throw new Error('升级失败：用户不存在');
-    return toUser(row);
-  }
-
   async updateNickname(userId: string, nickname: string): Promise<void> {
     await this.pool.query('UPDATE users SET nickname = $2 WHERE id = $1', [userId, nickname]);
   }
 
-  /** 旧 username 账号补邮箱：只在 email 为 NULL 时生效，绑定后不可改（§2.15.10）。 */
+  /** 个人主页绑定邮箱：只在 email 为 NULL 时生效，绑定后不可自行换绑（§2.15.10）。 */
   async bindEmail(userId: string, email: string): Promise<StoredUser | null> {
     const result = await this.pool.query<UserRow>(
       `UPDATE users SET email = $2 WHERE id = $1 AND email IS NULL RETURNING *`,

@@ -11,25 +11,25 @@ interface Props {
 
 interface FieldErrors {
   nickname?: string;
-  email?: string;
+  username?: string;
   password?: string;
   confirm?: string;
   form?: string;
 }
 
-function isEmail(value: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+function charLength(value: string): number {
+  return [...value].length;
 }
 
 /**
- * A-01 注册（设计 §15.6）：昵称 + 邮箱 + 密码。
- * 注册成功后恢复码只显示一次，勾选"已保存"之前不放出进入大厅的按钮。
+ * A-01 注册（设计 §15.6）：昵称 + 用户名 + 密码 + 确认。
+ * 邮箱不再在注册时收集；注册成功后恢复码只显示一次，勾选"已保存"才能继续。
  */
 export function Register({ onNavigate }: Props) {
   const next = new URLSearchParams(location.search).get('next');
   const [me, setMe] = useState<api.AuthUser | null>(null);
   const [nickname, setNickname] = useState('');
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -46,24 +46,32 @@ export function Register({ onNavigate }: Props) {
   const submit = async () => {
     const nextErrors: FieldErrors = {};
     const name = nickname.trim();
-    if (name.length < 2 || name.length > 16) nextErrors.nickname = AUTH_COPY.nicknameRule;
-    if (!isEmail(email)) nextErrors.email = AUTH_COPY.emailRule;
+    if (charLength(name) < 1 || charLength(name) > 20) nextErrors.nickname = AUTH_COPY.nicknameRule;
+    const login = username.trim();
+    if (!/^[A-Za-z][A-Za-z0-9_]{2,19}$/.test(login)) nextErrors.username = AUTH_COPY.usernameRule;
     if (password.length < 10) nextErrors.password = AUTH_COPY.passwordRule;
     if (password !== confirm) nextErrors.confirm = AUTH_COPY.confirmRule;
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
     setBusy(true);
     try {
-      const result = await api.register(name, email.trim(), password);
+      const result = await api.register(name, login, password);
       if (!result.ok) {
-        if (result.error.code === 'NICKNAME_TAKEN') {
-          setErrors({ nickname: '该昵称已被使用' });
-        } else if (result.error.code === 'EMAIL_TAKEN') {
-          setErrors({ email: '该邮箱已注册，可直接登录' });
-        } else if (result.error.code === 'WEAK_PASSWORD') {
-          setErrors({ password: textOf(result.error) });
-        } else {
-          setErrors({ form: textOf(result.error) });
+        switch (result.error.code) {
+          case 'NICKNAME_TAKEN':
+            setErrors({ nickname: '该昵称已被使用' });
+            break;
+          case 'USERNAME_TAKEN':
+            setErrors({ username: '该用户名已被使用' });
+            break;
+          case 'INVALID_USERNAME':
+            setErrors({ username: textOf(result.error) });
+            break;
+          case 'WEAK_PASSWORD':
+            setErrors({ password: textOf(result.error) });
+            break;
+          default:
+            setErrors({ form: textOf(result.error) });
         }
         return;
       }
@@ -76,7 +84,7 @@ export function Register({ onNavigate }: Props) {
     }
   };
 
-  if (me?.kind === 'account') {
+  if (me) {
     return (
       <AuthShell title="已登录" subtitle={AUTH_COPY.registerSubtitle} testId="auth-signed-in">
         <p className="auth-state">已登录：{me.nickname}</p>
@@ -150,7 +158,7 @@ export function Register({ onNavigate }: Props) {
           </button>
           <span className="auth-footer-sep">·</span>
           <button type="button" className="link-btn" onClick={() => onNavigate('/')}>
-            以游客身份进入
+            返回游戏大厅
           </button>
         </>
       }
@@ -160,26 +168,30 @@ export function Register({ onNavigate }: Props) {
         <input
           data-testid="register-nickname"
           value={nickname}
-          maxLength={16}
+          maxLength={20}
           autoComplete="nickname"
           aria-invalid={Boolean(errors.nickname)}
-          placeholder="2–16 个字符，全局唯一"
+          placeholder="1–20 个字符，桌面显示名"
           onChange={(event) => setNickname(event.target.value)}
         />
         {errors.nickname ? <span className="hint-danger">{errors.nickname}</span> : null}
       </label>
       <label className="field">
-        <span>邮箱</span>
+        <span>用户名</span>
         <input
-          data-testid="register-email"
-          type="email"
-          autoComplete="email"
-          value={email}
-          aria-invalid={Boolean(errors.email)}
-          placeholder="用于登录，注册后不可修改"
-          onChange={(event) => setEmail(event.target.value)}
+          data-testid="register-username"
+          value={username}
+          maxLength={20}
+          autoComplete="username"
+          aria-invalid={Boolean(errors.username)}
+          placeholder="3–20 位字母/数字/下划线，字母开头"
+          onChange={(event) => setUsername(event.target.value)}
         />
-        {errors.email ? <span className="hint-danger">{errors.email}</span> : null}
+        {errors.username ? (
+          <span className="hint-danger">{errors.username}</span>
+        ) : (
+          <span className="hint">用于登录，注册后不可修改；英文不区分大小写。</span>
+        )}
       </label>
       <label className="field">
         <span>密码</span>
@@ -223,7 +235,9 @@ export function Register({ onNavigate }: Props) {
       >
         {busy ? '正在提交…' : '注册并登录'}
       </button>
-      <p className="panel-hint">邮箱不会收到验证邮件，也不会用于找回密码；找回只靠恢复码。</p>
+      <p className="panel-hint">
+        注册不需要邮箱；可在玩家主页绑定，邮箱不会收到验证邮件，找回账号只靠恢复码。
+      </p>
     </AuthShell>
   );
 }

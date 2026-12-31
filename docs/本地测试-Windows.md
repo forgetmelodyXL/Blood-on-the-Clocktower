@@ -200,4 +200,4 @@ BOT_LATENCY=300
 - 本包在无 Windows 的 Linux 环境产出，`.bat` 只做了静态自检（CRLF、标签、路径引用、编码），**尚未在真机 Windows 上跑过**；首次实测请留意第 8 节的杀软与 VC++ 两条。
 - `dev-db.mjs` 的 `pgsql\` 兼容是按官方 EDB zip 布局补的（原实现只认 `.dev\pg\bin`，首次运行会报「解压后找不到」），同样需要真机确认；若仍报找不到 `pg_ctl`，请把 `.dev\pg` 的目录结构反馈给开发。
 - 便携 PostgreSQL 只在 Windows 自动下载；macOS/Linux 本地开发请按 [R1 Windows 本地环境](R1-Windows本地环境.md) 的 `DEV_PG_BIN` 方式自备 PG 16。
-- 本地是 `http://localhost:5173` 明文直连，无 HTTPS、无反向代理；上线前必须走 [Linux 生产部署](R1-Linux生产部署.md)。
+- 本地是 `http://localhost:5173` 明文直连，无 HTTPS；上线走 [原生部署说明](../infra/native/README.md)（IP+端口测试，无 TLS）。

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { registerViaUi } from './helpers/accounts';
+import { registerViaApi, registerViaUi, uniqueNickname } from './helpers/accounts';
 
 const DARK_TIDE = readFileSync(
   fileURLToPath(new URL('../../packages/content/tests/fixtures/dark-tide.json', import.meta.url)),
@@ -16,8 +16,8 @@ async function openAsStoryteller(browser: Browser, nickname: string) {
   await expect(page.getByTestId('hall-create')).toBeVisible();
   const stamp = Date.now().toString(36);
   await registerViaUi(page, {
-    nickname: `${nickname}${stamp}`.slice(0, 16),
-    email: `st_${stamp}@example.com`,
+    nickname: `${nickname}${stamp}`.slice(0, 20),
+    username: `st_${stamp}`.slice(0, 20),
   });
   await page.getByTestId('hall-create').click();
   await expect(page.getByTestId('create-room')).toBeEnabled();
@@ -89,25 +89,26 @@ test('导入剧本 → 建房 → 就座 → 发牌 → 一夜 → 一次投票'
   const roomCode = (await st.page.getByTestId('room-code').innerText()).trim();
   expect(roomCode).toMatch(/^[A-Z0-9]{6}$/);
 
-  const createPlayer = async (nickname: string, seat: number) => {
+  const createPlayer = async (name: string, seat: number) => {
     const context = await browser.newContext();
+    const nickname = uniqueNickname(name);
+    const account = await registerViaApi(context, { nickname });
     const page = await context.newPage();
-    // 房间码作为深链打开详情；昵称与加入都在详情里完成。
-    await page.goto(`/?room=${roomCode}`);
+    // 登录后通过房间码深链直接进入详情并加入。
+    await page.goto(`/g/${roomCode}`);
     await expect(page.getByTestId('room-detail')).toBeVisible();
-    await page.getByTestId('hall-nickname').fill(nickname);
     await page.getByTestId('room-join').click();
     await expect(page.getByTestId('phase')).toHaveText('大厅');
     // 加入即由服务端分配最低空位，不再需要额外点空座。
-    await expect(page.getByTestId(`seat-${seat}`)).toContainText(nickname);
-    return { page, context };
+    await expect(page.getByTestId(`seat-${seat}`)).toContainText(account.nickname);
+    return { page, context, nickname };
   };
 
   const p1 = await createPlayer('玩家甲', 1);
   const p2 = await createPlayer('玩家乙', 2);
 
-  await expect(st.page.getByTestId('seat-1')).toContainText('玩家甲');
-  await expect(st.page.getByTestId('seat-2')).toContainText('玩家乙');
+  await expect(st.page.getByTestId('seat-1')).toContainText(p1.nickname);
+  await expect(st.page.getByTestId('seat-2')).toContainText(p2.nickname);
   await st.page.getByTestId('deal').click();
   await expect(st.page.getByTestId('deal-modal')).toBeVisible();
   await expect(st.page.getByTestId('deal-modal')).toContainText('全程实时公开');

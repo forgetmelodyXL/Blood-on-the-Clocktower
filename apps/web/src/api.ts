@@ -25,8 +25,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<ApiResult<T
 export interface AuthUser {
   userId: string;
   nickname: string;
+  /** 登录名：注册后不可改；游客/机器人为 null。 */
+  username: string | null;
   kind: 'guest' | 'account' | 'bot';
-  /** 服务端只回传掩码邮箱；游客为 null。 */
+  /** 服务端只回传掩码邮箱；未绑定为 null。 */
   email: string | null;
   emailVerified: boolean;
   /** 管理入口只对 admin 渲染；服务端仍逐请求校验（§2.20）。 */
@@ -36,8 +38,6 @@ export interface AuthUser {
 export interface MeProfile extends AuthUser {
   createdAt: number;
   gameCount: number;
-  /** 旧 username 账号尚未补邮箱（两段式迁移第一段）。 */
-  needsEmail: boolean;
 }
 
 export interface SessionInfo {
@@ -137,20 +137,20 @@ export function getConfig() {
 }
 
 export function authMe() {
-  return request<{ user: AuthUser; needsEmail: boolean }>('/api/auth/me');
+  return request<{ user: AuthUser }>('/api/auth/me');
 }
 
-export function register(nickname: string, email: string, password: string) {
+export function register(nickname: string, username: string, password: string) {
   return request<{ user: AuthUser; recoveryCode: string }>('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ nickname, email, password }),
+    body: JSON.stringify({ nickname, username, password }),
   });
 }
 
-export function login(email: string, password: string) {
-  return request<{ user: AuthUser; needsEmail: boolean }>('/api/auth/login', {
+export function login(identifier: string, password: string) {
+  return request<{ user: AuthUser }>('/api/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ identifier, password }),
   });
 }
 
@@ -168,24 +168,17 @@ export function logoutSession(sessionId: string) {
   });
 }
 
-export function upgrade(nickname: string, email: string, password: string) {
-  return request<{ user: AuthUser; recoveryCode: string }>('/api/auth/upgrade', {
-    method: 'POST',
-    body: JSON.stringify({ nickname, email, password }),
-  });
-}
-
-export function bindEmail(email: string) {
+export function bindEmail(email: string, currentPassword: string) {
   return request<{ user: AuthUser }>('/api/auth/bind-email', {
     method: 'POST',
-    body: JSON.stringify({ email }),
+    body: JSON.stringify({ email, currentPassword }),
   });
 }
 
-export function recover(email: string, recoveryCode: string, password: string) {
+export function recover(identifier: string, recoveryCode: string, password: string) {
   return request<{ recoveryCode: string }>('/api/auth/recover', {
     method: 'POST',
-    body: JSON.stringify({ email, recoveryCode, password }),
+    body: JSON.stringify({ identifier, recoveryCode, password }),
   });
 }
 
@@ -213,7 +206,6 @@ export function getSessions() {
 }
 
 export function createGame(
-  nickname: string,
   options: {
     isTest?: boolean;
     scriptId?: string;
@@ -223,7 +215,6 @@ export function createGame(
   return request<{ gameId: string; roomCode: string; view: GameView }>('/api/games', {
     method: 'POST',
     body: JSON.stringify({
-      nickname,
       isTest: options.isTest,
       scriptId: options.scriptId,
       settings: options.settings,
@@ -285,10 +276,7 @@ export function getRoomByCode(roomCode: string) {
 }
 
 /** 加入房间：`as=seat` 由服务端选最低空位；`as=spectator` 只旁观。 */
-export function joinRoom(
-  roomId: string,
-  options: { as: 'seat' | 'spectator'; nickname?: string; password?: string },
-) {
+export function joinRoom(roomId: string, options: { as: 'seat' | 'spectator'; password?: string }) {
   return request<{ gameId: string; roomCode: string; alreadySeated?: boolean; view: GameView }>(
     `/api/rooms/${encodeURIComponent(roomId)}/join`,
     { method: 'POST', body: JSON.stringify(options) },
@@ -440,7 +428,7 @@ export function setupDbInit(token: string) {
 
 export function setupCreateAdmin(
   token: string,
-  input: { email: string; nickname: string; password: string },
+  input: { nickname: string; username: string; password: string },
 ) {
   return setupRequest<{ userId: string; alreadyInitialized?: boolean }>(token, '/api/setup/admin', {
     method: 'POST',

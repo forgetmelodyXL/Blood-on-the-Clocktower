@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildServer, type BuiltServer } from '../src/server';
 import { startTestDatabase, type TestDatabase } from './helpers/database';
-import { cookieOf, registerAccount } from './helpers/auth';
+import { registerAccount } from './helpers/auth';
 import { botRandom, decideBotCommand } from '../src/bots/driver';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -33,7 +33,7 @@ async function testGame(): Promise<{ gameId: string; roomCode: string; cookie: s
     method: 'POST',
     url: '/api/games',
     headers: { cookie: st.cookie },
-    payload: { nickname: `bot_st_${accountSeq}`, isTest: true },
+    payload: { isTest: true },
   });
   expect(created.statusCode).toBe(200);
   const body = created.json<{
@@ -56,7 +56,7 @@ describe('测试机器人（§2.16 三层开关）', () => {
         method: 'POST',
         url: '/api/games',
         headers: { cookie: st.cookie },
-        payload: { nickname: 'bots_off_st', isTest: true },
+        payload: { isTest: true },
       });
       const body = created.json<{ gameId: string; view: { room: { isTest: boolean } } }>();
       // 第一层关闭：即使请求里写 isTest=true 也强制成正式局。
@@ -116,17 +116,12 @@ describe('测试机器人（§2.16 三层开关）', () => {
       });
 
     // 一名真人玩家 + 两名机器人，满足发牌人数。
-    const guest = await server.app.inject({
-      method: 'POST',
-      url: '/api/session',
-      payload: { nickname: '真人甲' },
-    });
-    const guestCookie = cookieOf(guest.headers);
+    const human = await registerAccount(server.app, '真人甲');
+    const guestCookie = human.cookie;
     await server.app.inject({
       method: 'POST',
       url: `/api/games/${game.roomCode}/join`,
       headers: { cookie: guestCookie },
-      payload: { nickname: '真人甲' },
     });
     await server.app.inject({
       method: 'POST',

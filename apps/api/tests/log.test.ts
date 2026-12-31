@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { buildServer, type BuiltServer } from '../src/server';
 import { startTestDatabase, type TestDatabase } from './helpers/database';
-import { cookieOf, registerAccount } from './helpers/auth';
+import { registerAccount } from './helpers/auth';
 
 let db: TestDatabase;
 let server: BuiltServer;
@@ -49,6 +49,32 @@ async function command(cookie: string, gameId: string, type: string, payload: un
   });
 }
 
+/** 注册账号并通过旧房间码入口就座（取消访客后所有玩家都是账号）。 */
+async function seatPlayer(
+  gameId: string,
+  roomCode: string,
+  seat: number,
+  name: string,
+): Promise<string> {
+  const account = await registerAccount(server.app, name);
+  await server.app.inject({
+    method: 'POST',
+    url: `/api/games/${roomCode}/join`,
+    headers: { cookie: account.cookie },
+  });
+  await server.app.inject({
+    method: 'POST',
+    url: `/api/games/${gameId}/seat`,
+    headers: { cookie: account.cookie },
+    payload: { seat },
+  });
+  return account.cookie;
+}
+
+async function outsider(name: string): Promise<string> {
+  return (await registerAccount(server.app, name)).cookie;
+}
+
 /** 发牌后把夜晚推到白天（夜里每步都要说书人结算）。 */
 async function toDay(cookie: string, gameId: string) {
   for (let guard = 0; guard < 30; guard += 1) {
@@ -79,37 +105,13 @@ describe('对局日志接口（§2.18 / D37 / D38）', () => {
       method: 'POST',
       url: '/api/games',
       headers: { cookie: st.cookie },
-      payload: { nickname: 'ST' },
+      payload: {},
     });
     const { gameId, roomCode } = created.json<{ gameId: string; roomCode: string }>();
 
-    const cookies: string[] = [];
-    for (const [seat, name] of [
-      [1, 'P1'],
-      [2, 'P2'],
-      [3, 'P3'],
-    ] as const) {
-      const session = await server.app.inject({
-        method: 'POST',
-        url: '/api/session',
-        payload: { nickname: name },
-      });
-      const cookie = cookieOf(session.headers);
-      cookies.push(cookie);
-      await server.app.inject({
-        method: 'POST',
-        url: `/api/games/${roomCode}/join`,
-        headers: { cookie },
-        payload: { nickname: name },
-      });
-      await server.app.inject({
-        method: 'POST',
-        url: `/api/games/${gameId}/seat`,
-        headers: { cookie },
-        payload: { seat },
-      });
-    }
-    const [p1, p2, p3] = cookies as [string, string, string];
+    const p1 = await seatPlayer(gameId, roomCode, 1, 'P1');
+    const p2 = await seatPlayer(gameId, roomCode, 2, 'P2');
+    const p3 = await seatPlayer(gameId, roomCode, 3, 'P3');
 
     expect((await command(st.cookie, gameId, 'game.deal')).statusCode).toBe(200);
     await toDay(st.cookie, gameId);
@@ -150,14 +152,10 @@ describe('对局日志接口（§2.18 / D37 / D38）', () => {
 
     // 旁观者：只看公共条目，且不含任何私聊内容。
     // D42：进行中的对局，非参与者一律 FORBIDDEN（否则等于可静默围观）。
-    const outsiderSession = await server.app.inject({
-      method: 'POST',
-      url: '/api/session',
-      payload: { nickname: 'OUT' },
-    });
-    const outsider = await fetchLog(cookieOf(outsiderSession.headers), gameId, '?limit=200');
-    expect(outsider.status).toBe(403);
-    expect(outsider.body.ok).toBe(false);
+    const outsiderCookie = await outsider('OUT');
+    const outsiderLog = await fetchLog(outsiderCookie, gameId, '?limit=200');
+    expect(outsiderLog.status).toBe(403);
+    expect(outsiderLog.body.ok).toBe(false);
 
     // context 只放不变字段：不得出现 alive / connected / role（D41-1）。
     expect(p1Log.body.viewer).toEqual({ kind: 'player', seat: 1 });
@@ -179,36 +177,12 @@ describe('对局日志接口（§2.18 / D37 / D38）', () => {
       method: 'POST',
       url: '/api/games',
       headers: { cookie: st.cookie },
-      payload: { nickname: 'ST' },
+      payload: {},
     });
     const { gameId, roomCode } = created.json<{ gameId: string; roomCode: string }>();
 
-    const cookies: string[] = [];
-    for (const [seat, name] of [
-      [1, 'P1'],
-      [2, 'P2'],
-    ] as const) {
-      const session = await server.app.inject({
-        method: 'POST',
-        url: '/api/session',
-        payload: { nickname: name },
-      });
-      const cookie = cookieOf(session.headers);
-      cookies.push(cookie);
-      await server.app.inject({
-        method: 'POST',
-        url: `/api/games/${roomCode}/join`,
-        headers: { cookie },
-        payload: { nickname: name },
-      });
-      await server.app.inject({
-        method: 'POST',
-        url: `/api/games/${gameId}/seat`,
-        headers: { cookie },
-        payload: { seat },
-      });
-    }
-    const p1 = cookies[0]!;
+    const p1 = await seatPlayer(gameId, roomCode, 1, 'P1');
+    await seatPlayer(gameId, roomCode, 2, 'P2');
     expect((await command(st.cookie, gameId, 'game.deal')).statusCode).toBe(200);
     await toDay(st.cookie, gameId);
     await command(p1, gameId, 'chat.send', { channel: 'public', text: '我的发言' });
@@ -249,33 +223,12 @@ describe('对局日志接口（§2.18 / D37 / D38）', () => {
       method: 'POST',
       url: '/api/games',
       headers: { cookie: st.cookie },
-      payload: { nickname: 'ST' },
+      payload: {},
     });
     const { gameId, roomCode } = created.json<{ gameId: string; roomCode: string }>();
 
-    for (const [seat, name] of [
-      [1, 'P1'],
-      [2, 'P2'],
-    ] as const) {
-      const session = await server.app.inject({
-        method: 'POST',
-        url: '/api/session',
-        payload: { nickname: name },
-      });
-      const cookie = cookieOf(session.headers);
-      await server.app.inject({
-        method: 'POST',
-        url: `/api/games/${roomCode}/join`,
-        headers: { cookie },
-        payload: { nickname: name },
-      });
-      await server.app.inject({
-        method: 'POST',
-        url: `/api/games/${gameId}/seat`,
-        headers: { cookie },
-        payload: { seat },
-      });
-    }
+    await seatPlayer(gameId, roomCode, 1, 'P1');
+    await seatPlayer(gameId, roomCode, 2, 'P2');
     expect((await command(st.cookie, gameId, 'game.deal')).statusCode).toBe(200);
     await toDay(st.cookie, gameId);
     for (let index = 0; index < 3; index += 1) {
@@ -332,7 +285,7 @@ describe('对局日志接口（§2.18 / D37 / D38）', () => {
       method: 'POST',
       url: '/api/games',
       headers: { cookie: st.cookie },
-      payload: { nickname: 'ST' },
+      payload: {},
     });
     const { gameId } = created.json<{ gameId: string }>();
 
@@ -365,28 +318,11 @@ describe('对局日志接口（§2.18 / D37 / D38）', () => {
       method: 'POST',
       url: '/api/games',
       headers: { cookie: st.cookie },
-      payload: { nickname: 'ST' },
+      payload: {},
     });
     const { gameId, roomCode } = created.json<{ gameId: string; roomCode: string }>();
 
-    const session = await server.app.inject({
-      method: 'POST',
-      url: '/api/session',
-      payload: { nickname: 'P1' },
-    });
-    const p1 = cookieOf(session.headers);
-    await server.app.inject({
-      method: 'POST',
-      url: `/api/games/${roomCode}/join`,
-      headers: { cookie: p1 },
-      payload: { nickname: 'P1' },
-    });
-    await server.app.inject({
-      method: 'POST',
-      url: `/api/games/${gameId}/seat`,
-      headers: { cookie: p1 },
-      payload: { seat: 1 },
-    });
+    const p1 = await seatPlayer(gameId, roomCode, 1, 'P1');
     // 只有该局说书人可以结束。
     const denied = await command(p1, gameId, 'game.end');
     expect(denied.statusCode).toBe(403);
@@ -414,15 +350,10 @@ describe('对局日志接口（§2.18 / D37 / D38）', () => {
     });
     expect(view.statusCode).toBe(200);
 
-    const outsiderSession = await server.app.inject({
-      method: 'POST',
-      url: '/api/session',
-      payload: { nickname: 'OUT2' },
-    });
-    const outsider = await fetchLog(cookieOf(outsiderSession.headers), gameId, '?limit=200');
-    expect(outsider.status).toBe(200);
-    expect(outsider.body.entries.length).toBeGreaterThan(0);
-    expect(outsider.body.entries.every((entry) => !entry.channel?.startsWith('dm:'))).toBe(true);
+    const outsiderLog = await fetchLog(await outsider('OUT2'), gameId, '?limit=200');
+    expect(outsiderLog.status).toBe(200);
+    expect(outsiderLog.body.entries.length).toBeGreaterThan(0);
+    expect(outsiderLog.body.entries.every((entry) => !entry.channel?.startsWith('dm:'))).toBe(true);
 
     // 大厅：默认不含已结束，status=all 才含。
     const active = await server.app.inject({ method: 'GET', url: '/api/games' });

@@ -12,6 +12,7 @@ interface SessionRow {
   ip: string | null;
   user_id: string;
   nickname: string;
+  username: string | null;
   kind: UserKind;
   role: 'user' | 'admin';
   email: string | null;
@@ -56,6 +57,7 @@ function toRecord(row: SessionRow): SessionRecord {
     user: {
       userId: row.user_id,
       nickname: row.nickname,
+      username: row.username,
       kind: row.kind,
       email: row.email,
       emailVerified: row.email_verified_at !== null,
@@ -88,7 +90,7 @@ export class SessionRepository {
   async findByTokenHash(tokenHash: string): Promise<SessionRecord | null> {
     const result = await this.pool.query<SessionRow>(
       `SELECT s.id, s.token_hash, s.expires_at, s.last_seen_at, s.created_at, s.user_agent, s.ip,
-              s.user_id, u.nickname, u.kind, u.role, u.email, u.email_verified_at, u.disabled_at
+              s.user_id, u.nickname, u.username, u.kind, u.role, u.email, u.email_verified_at, u.disabled_at
          FROM sessions s
          JOIN users u ON u.id = s.user_id
         WHERE s.token_hash = $1`,

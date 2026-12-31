@@ -1,11 +1,10 @@
 import { expect, test, type BrowserContext } from '@playwright/test';
-import { E2E_PASSWORD } from './helpers/accounts';
+import { E2E_PASSWORD, uniqueNickname, uniqueUsername } from './helpers/accounts';
 
 function account(prefix: string) {
-  const tag = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   return {
-    nickname: `${prefix}_${tag}`.slice(0, 16),
-    email: `${prefix}_${tag}@example.com`,
+    nickname: uniqueNickname(prefix),
+    username: uniqueUsername(prefix),
     password: E2E_PASSWORD,
   };
 }
@@ -13,13 +12,21 @@ function account(prefix: string) {
 async function registerViaApi(context: BrowserContext, input: ReturnType<typeof account>) {
   const response = await context.request.post('/api/auth/register', { data: input });
   expect(response.status()).toBe(200);
-  return (await response.json()) as { user: { nickname: string; email: string } };
+  return (await response.json()) as {
+    user: { nickname: string; username: string; email: string | null };
+  };
 }
 
-test('注册校验、邮箱只读与 ?next= 安全回跳（设计 §15.6）', async ({ browser }) => {
+test('注册校验、邮箱绑定与 ?next= 安全回跳（设计 §15.6）', async ({ browser }) => {
   const input = account('auth');
   const context = await browser.newContext();
-  await registerViaApi(context, input);
+  const registered = await registerViaApi(context, input);
+  // 注册不再收邮箱：未绑定为 null。
+  expect(registered.user).toMatchObject({
+    nickname: input.nickname,
+    username: input.username.toLowerCase(),
+    email: null,
+  });
 
   const duplicateNickname = await context.request.post('/api/auth/register', {
     data: { ...account('other'), nickname: input.nickname },
@@ -29,20 +36,31 @@ test('注册校验、邮箱只读与 ?next= 安全回跳（设计 §15.6）', as
     error: { code: 'NICKNAME_TAKEN' },
   });
 
-  const duplicateEmail = await context.request.post('/api/auth/register', {
-    data: { ...account('other'), email: input.email.toUpperCase() },
+  const duplicateUsername = await context.request.post('/api/auth/register', {
+    data: { ...account('other'), username: input.username.toUpperCase() },
   });
-  expect(duplicateEmail.status()).toBe(409);
-  expect((await duplicateEmail.json()) as { error: { code: string } }).toMatchObject({
-    error: { code: 'EMAIL_TAKEN' },
+  expect(duplicateUsername.status()).toBe(409);
+  expect((await duplicateUsername.json()) as { error: { code: string } }).toMatchObject({
+    error: { code: 'USERNAME_TAKEN' },
   });
 
-  // 玩家主页：邮箱只读；PATCH 带 email 在服务端被拒。
+  const reserved = await context.request.post('/api/auth/register', {
+    data: { ...account('other'), username: 'Admin' },
+  });
+  expect(reserved.status()).toBe(400);
+  expect((await reserved.json()) as { error: { code: string } }).toMatchObject({
+    error: { code: 'INVALID_USERNAME' },
+  });
+
+  // 玩家主页：用户名只读、邮箱未绑定、PATCH 带 email/username 都被拒。
   const page = await context.newPage();
   await page.goto('/me');
-  await expect(page.getByTestId('account-nickname')).toHaveText(input.nickname);
-  await expect(page.getByTestId('email-readonly')).not.toBeEditable();
-  await expect(page.getByTestId('email-readonly')).toHaveValue(/^a\*\*\*@example\.com$/);
+  await expect(page.getByTestId('nickname-input')).toHaveValue(input.nickname);
+  await expect(page.getByTestId('username-readonly')).toHaveValue(input.username.toLowerCase());
+  await expect(page.getByTestId('username-readonly')).not.toBeEditable();
+  await expect(page.getByTestId('email-readonly')).toHaveValue('未绑定');
+  await expect(page.getByTestId('bind-email-card')).toBeVisible();
+
   const patch = await context.request.patch('/api/me/profile', {
     data: { nickname: input.nickname, email: 'hijack@example.com' },
   });
@@ -50,12 +68,56 @@ test('注册校验、邮箱只读与 ?next= 安全回跳（设计 §15.6）', as
   expect((await patch.json()) as { error: { code: string } }).toMatchObject({
     error: { code: 'UNKNOWN_FIELD' },
   });
+  const patchUsername = await context.request.patch('/api/me/profile', {
+    data: { username: 'renamed' },
+  });
+  expect(patchUsername.status()).toBe(400);
+
+  // 绑定邮箱：错密码 401；成功后掩码；再次绑定 409。
+  const bindEmail = `bind_${Date.now().toString(36)}@example.com`;
+  await page.getByTestId('bind-email-input').fill(bindEmail);
+  await page.getByTestId('bind-email-password').fill('wrong-password-1');
+  await page.getByTestId('bind-email-save').click();
+  await expect(page.getByTestId('bind-email-card')).toContainText('当前密码不正确');
+
+  await page.getByTestId('bind-email-password').fill(input.password);
+  await page.getByTestId('bind-email-save').click();
+  await expect(page.getByTestId('email-readonly')).toHaveValue(/^b\*\*\*@example\.com$/);
+  await expect(page.getByTestId('bind-email-card')).toHaveCount(0);
+
+  const rebind = await context.request.post('/api/auth/bind-email', {
+    data: { email: 'another@example.com', currentPassword: input.password },
+  });
+  expect(rebind.status()).toBe(409);
+  expect((await rebind.json()) as { error: { code: string } }).toMatchObject({
+    error: { code: 'EMAIL_ALREADY_BOUND' },
+  });
+
+  // 被占用邮箱：另一个账号绑定同一邮箱 409（大小写不敏感）。
+  const second = await browser.newContext();
+  const secondInput = account('dup');
+  await second.request.post('/api/auth/register', { data: secondInput });
+  const taken = await second.request.post('/api/auth/bind-email', {
+    data: { email: bindEmail.toUpperCase(), currentPassword: secondInput.password },
+  });
+  expect(taken.status()).toBe(409);
+  expect((await taken.json()) as { error: { code: string } }).toMatchObject({
+    error: { code: 'EMAIL_TAKEN' },
+  });
+
+  // 绑定后邮箱登录生效；用户名登录大小写不敏感。
+  const byEmail = await browser.newContext();
+  const emailLogin = await byEmail.request.post('/api/auth/login', {
+    data: { identifier: bindEmail.toUpperCase(), password: input.password },
+  });
+  expect(emailLogin.status()).toBe(200);
+  await byEmail.close();
 
   // 开放重定向：`//evil.example` 必须回落到站内首页，而不是跳出去。
   const unsafe = await browser.newContext();
   const unsafePage = await unsafe.newPage();
   await unsafePage.goto('/login?next=//evil.example');
-  await unsafePage.getByTestId('login-email').fill(input.email.toUpperCase());
+  await unsafePage.getByTestId('login-identifier').fill(input.username.toUpperCase());
   await unsafePage.getByTestId('login-password').fill(input.password);
   await unsafePage.getByTestId('login-submit').click();
   await expect(unsafePage.getByTestId('hall-create')).toBeVisible();
@@ -66,13 +128,14 @@ test('注册校验、邮箱只读与 ?next= 安全回跳（设计 §15.6）', as
   const safe = await browser.newContext();
   const safePage = await safe.newPage();
   await safePage.goto('/login?next=/me');
-  await safePage.getByTestId('login-email').fill(input.email);
+  await safePage.getByTestId('login-identifier').fill(input.username);
   await safePage.getByTestId('login-password').fill(input.password);
   await safePage.getByTestId('login-submit').click();
   await expect(safePage.getByTestId('account-page')).toBeVisible();
   expect(new URL(safePage.url()).pathname).toBe('/me');
 
   await context.close();
+  await second.close();
   await unsafe.close();
   await safe.close();
 });
@@ -84,7 +147,7 @@ test('设备列表与退出其他设备（设计 §15.7）', async ({ browser })
 
   const second = await browser.newContext();
   const login = await second.request.post('/api/auth/login', {
-    data: { email: input.email, password: input.password },
+    data: { identifier: input.username, password: input.password },
   });
   expect(login.status()).toBe(200);
 
@@ -116,14 +179,20 @@ test('登录页统一失败文案与恢复码入口（设计 §15.6）', async (
   const pageContext = await browser.newContext();
   const page = await pageContext.newPage();
   await page.goto('/login');
-  await page.getByTestId('login-email').fill(input.email);
+  await page.getByTestId('login-identifier').fill(input.username);
   await page.getByTestId('login-password').fill('wrong-password-1');
   await page.getByTestId('login-submit').click();
-  await expect(page.getByTestId('login-error')).toContainText('邮箱或密码不正确');
+  await expect(page.getByTestId('login-error')).toContainText('用户名或密码不正确');
   await expect(page.getByTestId('login-password')).toHaveValue('wrong-password-1');
 
+  // 不存在的用户名与密码错误同一个文案（防枚举）。
+  await page.getByTestId('login-identifier').fill('no_such_user_9');
+  await page.getByTestId('login-password').fill('wrong-password-1');
+  await page.getByTestId('login-submit').click();
+  await expect(page.getByTestId('login-error')).toContainText('用户名或密码不正确');
+
   await page.getByTestId('auth-recover-link').click();
-  await expect(page.getByTestId('recover-email')).toBeVisible();
+  await expect(page.getByTestId('recover-identifier')).toBeVisible();
   await expect(page.getByTestId('recover-code')).toBeVisible();
   await pageContext.close();
 });
@@ -138,7 +207,7 @@ test('账号三页在 430px 窄屏无横向滚动、隐藏品牌块（响应式 
     );
 
   await loginPage.goto('/login');
-  await expect(loginPage.getByTestId('login-email')).toBeVisible();
+  await expect(loginPage.getByTestId('login-identifier')).toBeVisible();
   await expect(loginPage.locator('.auth-brand')).toBeHidden();
   expect(await overflow(loginPage)).toBe(0);
   await guest.close();

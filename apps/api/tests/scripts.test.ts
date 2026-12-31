@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { buildServer, type BuiltServer } from '../src/server';
 import { startTestDatabase, type TestDatabase } from './helpers/database';
-import { cookieOf, registerAccount } from './helpers/auth';
+import { registerAccount } from './helpers/auth';
 
 const fixture = JSON.parse(
   readFileSync(
@@ -32,15 +32,6 @@ afterAll(async () => {
   await db?.stop();
 });
 
-async function guest(nickname: string): Promise<string> {
-  const response = await server.app.inject({
-    method: 'POST',
-    url: '/api/session',
-    payload: { nickname },
-  });
-  return cookieOf(response.headers);
-}
-
 async function importScript(cookie: string, json: string, share = false) {
   return server.app.inject({
     method: 'POST',
@@ -59,23 +50,22 @@ async function createRoom(cookie: string, scriptId?: string) {
     method: 'POST',
     url: '/api/games',
     headers: { cookie },
-    payload: { nickname: 'ST', ...(scriptId ? { scriptId } : {}) },
+    payload: { ...(scriptId ? { scriptId } : {}) },
   });
 }
 
 async function seatTwo(gameId: string, roomCode: string): Promise<void> {
   for (const seat of [1, 2]) {
-    const cookie = await guest(`m10_p${seat}_${Math.random().toString(36).slice(2, 5)}`);
+    const account = await registerAccount(server.app, `m10_p${seat}`);
     await server.app.inject({
       method: 'POST',
       url: `/api/games/${roomCode}/join`,
-      headers: { cookie },
-      payload: { nickname: `P${seat}` },
+      headers: { cookie: account.cookie },
     });
     await server.app.inject({
       method: 'POST',
       url: `/api/games/${gameId}/seat`,
-      headers: { cookie },
+      headers: { cookie: account.cookie },
       payload: { seat },
     });
   }
@@ -169,7 +159,7 @@ describe('剧本导入（M10）', () => {
       true,
     );
 
-    const outsider = await guest('PERM_GUEST');
+    const outsider = (await registerAccount(server.app, 'PERM_OUT')).cookie;
     const forbidden = await server.app.inject({
       method: 'POST',
       url: `/api/games/${gameId}/script`,
@@ -228,10 +218,14 @@ describe('剧本导入（M10）', () => {
     );
   });
 
-  it('游客不能导入；全局共享关闭时共享接口被拒', async () => {
-    const guestCookie = await guest('IMPORT_GUEST');
-    const denied = await importScript(guestCookie, fixtureText);
-    expect(denied.statusCode).toBe(403);
+  it('匿名不能导入；全局共享关闭时共享接口被拒', async () => {
+    const denied = await server.app.inject({
+      method: 'POST',
+      url: '/api/scripts/import',
+      payload: { json: fixtureText },
+    });
+    expect(denied.statusCode).toBe(401);
+    expect(denied.json<{ error: { code: string } }>().error.code).toBe('AUTH_REQUIRED');
 
     const imported = await importScript(st2.cookie, fixtureText, true);
     // 开关关闭时即使是导入者也强制私有。
@@ -275,7 +269,7 @@ describe('剧本导入（M10）', () => {
         method: 'POST',
         url: '/api/games',
         headers: { cookie: st.cookie },
-        payload: { nickname: 'ST', scriptId },
+        payload: { scriptId },
       });
       expect(room.statusCode).toBe(200);
 
