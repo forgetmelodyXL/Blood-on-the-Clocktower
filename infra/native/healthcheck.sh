@@ -4,7 +4,7 @@
 #
 # 用法：
 #   sudo bash infra/native/healthcheck.sh                      # 本机检查
-#   sudo bash infra/native/healthcheck.sh --url https://botc.example.com/healthz   # 额外验证 1Panel 反代与 TLS
+#   sudo bash infra/native/healthcheck.sh --url http://<服务器IP>:<端口>/healthz   # 额外验证公网可达
 #   sudo bash infra/native/healthcheck.sh --quiet              # 只输出异常（cron 用）
 # 退出码：0 正常；1 异常（cron 会发邮件 / 外部监控据此告警）
 # 建议 crontab（每 5 分钟）：
@@ -47,27 +47,33 @@ else
 fi
 
 # 2) 本机 /healthz（API 自己查 DB）
-LOCAL_URL="$(local_health_url 2>/dev/null || echo 'http://127.0.0.1:8080/healthz')"
+LOCAL_URL="$(local_health_url)"
 if curl -fsS --max-time 5 -o /dev/null "${LOCAL_URL}"; then
   note_ok "healthz=200"
 else
   note_fail "healthz=FAIL(${LOCAL_URL})"
 fi
 
-# 3) 端口暴露：只允许回环
-PORT_NUM="$(env_get PORT 8080 2>/dev/null || echo 8080)"
+# 3) 端口监听：HOST=127.0.0.1 时必须只绑回环；测试模式（0.0.0.0）只提示无 HTTPS
+PORT_NUM="$(api_port)"
+APP_HOST="$(env_get HOST 127.0.0.1)"
 if command -v ss >/dev/null 2>&1; then
   binds="$(ss -ltnH "sport = :${PORT_NUM}" 2>/dev/null | awk '{print $4}' | tr '\n' ' ')"
   if [[ -z "${binds}" ]]; then
     note_warn "port${PORT_NUM}=未监听"
-  elif printf '%s' "${binds}" | grep -qE '(^| )(0\.0\.0\.0|\*|\[::\]):'; then
-    note_fail "port${PORT_NUM}=对外暴露(${binds})"
+  elif [[ "${APP_HOST}" == "127.0.0.1" ]]; then
+    if printf '%s' "${binds}" | grep -qE '(^| )(0\.0\.0\.0|\*|\[::\]):'; then
+      note_fail "port${PORT_NUM}=对外暴露(${binds})"
+    else
+      note_ok "port${PORT_NUM}=loopback"
+    fi
   else
-    note_ok "port${PORT_NUM}=loopback"
+    note_ok "port${PORT_NUM}=监听(${binds})测试模式"
+    note_warn "测试模式无 HTTPS（HOST=${APP_HOST}）：确认安全组只放行你自己的 IP"
   fi
 fi
 
-# 4) 静态资源（1Panel 站点根）
+# 4) 静态资源（WEB_ROOT，测试模式下由 API 同端口托管）
 ROOT="$(web_root 2>/dev/null || true)"
 if [[ -n "${ROOT}" ]]; then
   if [[ -f "${ROOT}/index.html" ]]; then
@@ -78,7 +84,7 @@ if [[ -n "${ROOT}" ]]; then
   fi
 fi
 
-# 5) 公网反代（可选）
+# 5) 公网入口（可选：--url）
 if [[ -n "${PUBLIC_URL}" ]]; then
   if curl -fsS --max-time 8 -o /dev/null "${PUBLIC_URL}"; then
     note_ok "public=200"

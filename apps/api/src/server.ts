@@ -182,7 +182,7 @@ export async function buildServer(options: {
   /** 正常模式的静态产物目录；缺省读 `WEB_ROOT`，为空则不托管。 */
   webRoot?: string | null;
 }): Promise<BuiltServer> {
-  // 反代后面必须信任 X-Forwarded-For，否则 request.ip 恒为 127.0.0.1，
+  // 前置代理后面必须信任 X-Forwarded-For，否则 request.ip 恒为 127.0.0.1，
   // 登录/注册限流与审计日志会退化成"全站共用一个 IP 桶"。
   const app = Fastify({
     logger: { level: process.env.LOG_LEVEL ?? 'info' },

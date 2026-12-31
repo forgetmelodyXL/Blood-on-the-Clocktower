@@ -40,7 +40,7 @@ function dbFailureOf(error: api.ApiError): { text: string; hint: string } {
   if (error.code === 'SETUP_DB_NO_CREATE_PERMISSION' || reason === 'permission') {
     return {
       text: SETUP_COPY.dbPermission,
-      hint: '可在 1Panel 先创建数据库，再回到本页只跑迁移。',
+      hint: '可先创建数据库，再回到本页只跑迁移。',
     };
   }
   if (reason === 'auth') {
@@ -551,7 +551,7 @@ export function Setup({ onNavigate }: Props) {
             <ul className="setup-tips">
               <li>安装口令文件已删除；服务进程退出后由 systemd 拉起为正常模式。</li>
               <li>安装接口与 /setup 页面之后不再可用。</li>
-              <li>服务端只应监听 127.0.0.1:8080，反代与证书请在 1Panel 配置。</li>
+              <li>当前为 IP+端口测试模式，没有 HTTPS；请只让自己信任的网络访问该端口。</li>
             </ul>
             <div className="setup-actions">
               <button
