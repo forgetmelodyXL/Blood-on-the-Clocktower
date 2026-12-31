@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# 原生部署（systemd + 1Panel OpenResty + 现有 PostgreSQL）公共函数库
+# 原生部署（systemd + 目标环境 PostgreSQL）公共函数库
 # 由同目录脚本 source，不直接执行；不在此处 set -e（由调用方决定）。
 #
+# 形态：单机、单实例。API 同时托管静态资源，直接以 IP+端口 对外提供访问
+#       （R1 验收阶段无 HTTPS，最终入口由部署方自行处理）。
+#
 # 所有路径都可用 BOTC_* 环境变量覆盖，默认值即生产约定：
-#   APP_DIR=/opt/botc  APP_USER=botc  SERVICE=botc-api  WEB_ROOT=/opt/1panel/www/sites/<域名>/index
+#   APP_DIR=/opt/botc  APP_USER=botc  SERVICE=botc-api  WEB_ROOT=/opt/botc/web
 # ---------------------------------------------------------------------------
 # shellcheck shell=bash
 
@@ -16,7 +19,7 @@ APP_USER="${BOTC_USER:-botc}"
 SERVICE="${BOTC_SERVICE:-botc-api}"
 SYSTEMD_DIR="${BOTC_SYSTEMD_DIR:-/etc/systemd/system}"
 ENV_FILE="${BOTC_ENV_FILE:-${APP_DIR}/.env}"
-# v1.23：按 release 目录发布，current/previous 为软链；data 放实例状态与一次性 setup token
+# 按 release 目录发布，current/previous 为软链；data 放实例状态与一次性 setup token
 RELEASES_DIR="${APP_DIR}/releases"
 CURRENT_LINK="${APP_DIR}/current"
 PREVIOUS_LINK="${APP_DIR}/previous"
@@ -32,6 +35,10 @@ WEB_DIST="${WEB_DIR}/dist"
 LOCK_FILE="${APP_DIR}/.deploy.lock"
 # store 必须与 releases 同分区，否则硬链接退化为复制
 PNPM_STORE_DIR="${BOTC_PNPM_STORE:-${APP_DIR}/.pnpm-store}"
+# 静态资源目录：由 root 从 current/apps/web/dist 同步，API 进程只读
+DEFAULT_WEB_ROOT="${APP_DIR}/web"
+# 测试/验收默认端口（避开常见 8080/3000）
+DEFAULT_PORT="${BOTC_DEFAULT_PORT:-18080}"
 # shellcheck disable=SC2034  # 被 backup.sh / healthcheck.sh 引用（跨文件）
 DEFAULT_BACKUP_DIR="/var/backups/botc"
 
@@ -50,7 +57,7 @@ die_code() {
   exit "${code}"
 }
 
-# ---- 实例状态（v1.23：/setup 完成后由后端写 data/instance.json） ----
+# ---- 实例状态（/setup 完成后由后端写 data/instance.json） ----
 instance_exists() { [[ -f "${INSTANCE_FILE}" ]]; }
 
 require_instance() {
@@ -84,7 +91,6 @@ instance_database_url() {
     process.stdout.write(url);
   ' || return 1
 }
-
 
 require_cmd() {
   command -v "$1" >/dev/null 2>&1 || die "缺少命令：$1"
@@ -138,7 +144,7 @@ env_get() {
   local key="$1" fallback="${2:-}" value
   # 注意 || true：键不存在时 grep 返回 1，set -e/pipefail 下不能让它中断脚本
   value="$(grep -E "^${key}=" "${ENV_FILE}" 2>/dev/null | tail -n 1 | cut -d= -f2- || true)"
-  # v1.23：数据库连接由 /setup 写入 instance.json，.env 不再必填 DATABASE_URL
+  # 数据库连接由 /setup 写入 instance.json，.env 不再必填 DATABASE_URL
   if [[ -z "${value}" && "${key}" == "DATABASE_URL" ]]; then
     value="$(instance_database_url || true)"
   fi
@@ -164,9 +170,9 @@ env_set() {
 app_env() {
   local key value
   for key in DATABASE_URL SESSION_SECRET PUBLIC_ORIGIN NODE_ENV PORT HOST TRUST_PROXY \
-    BOTC_DATA_DIR APP_DATA_DIR LOG_LEVEL TZ ICP_NUMBER ICP_POLICE_NUMBER ALLOW_GLOBAL_SCRIPTS \
-    IMAGE_HOST_ALLOWLIST AUTH_REGISTRATION_MODE AUTH_INVITE_CODE AUTH_LOGIN_RATE_LIMIT \
-    AUTH_REGISTER_RATE_LIMIT ENABLE_TEST_BOTS BOT_LATENCY MIGRATIONS_DIR; do
+    SETUP_HOST SETUP_PORT BOTC_DATA_DIR APP_DATA_DIR LOG_LEVEL TZ ICP_NUMBER ICP_POLICE_NUMBER \
+    ALLOW_GLOBAL_SCRIPTS IMAGE_HOST_ALLOWLIST AUTH_REGISTRATION_MODE AUTH_INVITE_CODE \
+    AUTH_LOGIN_RATE_LIMIT AUTH_REGISTER_RATE_LIMIT ENABLE_TEST_BOTS BOT_LATENCY MIGRATIONS_DIR; do
     value="$(env_get "${key}")"
     if [[ -n "${value}" ]]; then export "${key}=${value}"; fi
   done
@@ -174,20 +180,26 @@ app_env() {
 }
 
 validate_env() {
-  local problems=() db secret origin
+  local problems=() db secret origin host port
   db="$(env_get DATABASE_URL)"
   secret="$(env_get SESSION_SECRET)"
   origin="$(env_get PUBLIC_ORIGIN)"
-  # v1.23：DATABASE_URL 由 /setup 写入 instance.json，安装阶段允许为空
+  host="$(env_get HOST)"
+  port="$(env_get PORT)"
+  # DATABASE_URL 由 /setup 写入 instance.json，安装阶段允许为空
   if [[ -n "${db}" ]]; then
     [[ "${db}" != *CHANGE_ME* ]] || problems+=("DATABASE_URL 仍是示例口令 CHANGE_ME")
     [[ "${db}" == postgres://* || "${db}" == postgresql://* ]] || problems+=("DATABASE_URL 必须以 postgres:// 开头")
   fi
   [[ ${#secret} -ge 32 ]] || problems+=("SESSION_SECRET 至少 32 字符（openssl rand -hex 32）")
   [[ "${secret}" != *CHANGE_ME* ]] || problems+=("SESSION_SECRET 仍是示例值")
-  # PUBLIC_ORIGIN 可为空（按反代 Host 推导），填了才校验格式
+  [[ -n "${host}" ]] || problems+=("HOST 不能为空（IP+端口直连用 0.0.0.0）")
+  if ! valid_port "${port}"; then
+    problems+=("PORT 必须是 1024-65535 的整数（当前：${port:-空}）")
+  fi
+  # PUBLIC_ORIGIN 可为空（按请求 Host 推导），填了才校验格式
   if [[ -n "${origin}" ]]; then
-    [[ "${origin}" == http://* || "${origin}" == https://* ]] || problems+=("PUBLIC_ORIGIN 必须带协议，如 https://botc.example.com")
+    [[ "${origin}" == http://* || "${origin}" == https://* ]] || problems+=("PUBLIC_ORIGIN 必须带协议，如 http://203.0.113.10:18080")
     [[ "${origin}" != */ ]] || problems+=("PUBLIC_ORIGIN 不能以 / 结尾")
   fi
   if ((${#problems[@]} > 0)); then
@@ -198,6 +210,36 @@ validate_env() {
   return 0
 }
 
+# ---- 端口 ----
+# 端口合法 = 1024-65535 的十进制整数（<1024 需 root 且与系统服务冲突，安装不提供）
+valid_port() {
+  local p="${1:-}"
+  [[ "${p}" =~ ^[0-9]{1,5}$ ]] || return 1
+  ((p >= 1024 && p <= 65535))
+}
+
+port_in_use() {
+  local p="$1"
+  if command -v ss >/dev/null 2>&1; then
+    [[ -n "$(ss -ltnH "sport = :${p}" 2>/dev/null)" ]]
+    return
+  fi
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP:"${p}" -sTCP:LISTEN >/dev/null 2>&1
+    return
+  fi
+  return 1
+}
+
+# 监听地址 → 本机探测地址（0.0.0.0/:: 不是可 curl 的目标）
+probe_host() {
+  local host="${1:-127.0.0.1}"
+  case "${host}" in
+    0.0.0.0 | "::" | "[::]" | "") printf '127.0.0.1' ;;
+    *) printf '%s' "${host}" ;;
+  esac
+}
+
 # ---- 并发锁 ----
 acquire_lock() {
   mkdir -p "${APP_DIR}"
@@ -205,7 +247,7 @@ acquire_lock() {
   flock -n 9 || die "已有另一个部署/备份/回滚在执行（锁：${LOCK_FILE}）"
 }
 
-# ---- 版本快照（回滚用：只存构建产物，源码在 ${APP_DIR} 原地） ----
+# ---- 版本快照（旧布局回滚兼容：只存构建产物） ----
 current_version() {
   cat "${RELEASES_DIR}/CURRENT" 2>/dev/null || true
 }
@@ -218,26 +260,6 @@ set_version_pointer() {
   local name="$1" value="$2"
   mkdir -p "${RELEASES_DIR}"
   printf '%s\n' "${value}" >"${RELEASES_DIR}/${name}"
-}
-
-# 把当前 online 的 api/web 构建产物存成快照；同一版本重复执行不覆盖
-snapshot_release() {
-  local version="$1" dir
-  [[ -n "${version}" ]] || die "snapshot_release 需要版本号"
-  dir="${RELEASES_DIR}/${version}"
-  if [[ -f "${dir}/apps/api/dist/index.js" ]]; then
-    log "快照已存在，跳过：${version}"
-    return 0
-  fi
-  mkdir -p "${dir}/apps/api" "${dir}/apps/web"
-  if [[ -d "${API_DIST}" ]]; then cp -a "${API_DIST}" "${dir}/apps/api/dist"; fi
-  if [[ -d "${WEB_DIST}" ]]; then cp -a "${WEB_DIST}" "${dir}/apps/web/dist"; fi
-  {
-    echo "version=${version}"
-    echo "created=$(date -Is)"
-    echo "commit=$(git -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-  } >"${dir}/RELEASE"
-  log "已快照当前版本 → ${dir}"
 }
 
 restore_release() {
@@ -253,25 +275,11 @@ restore_release() {
 }
 
 list_releases() {
-  [[ -d "${RELEASES_DIR}" ]] || return 0
-  find "${RELEASES_DIR}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -r
-}
-
-prune_releases() {
-  local keep="${1:-5}" idx=0 version
-  while IFS= read -r version; do
-    [[ -n "${version}" ]] || continue
-    idx=$((idx + 1))
-    if ((idx > keep)); then
-      [[ "${version}" == "$(current_version)" ]] && continue
-      rm -rf "${RELEASES_DIR:?}/${version}"
-      log "清理旧快照：${version}"
-    fi
-  done < <(list_releases)
+  list_release_dirs
 }
 
 # ---- 源码同步（rsync 优先，缺失时退回 tar，不依赖额外安装） ----
-# sync_source <src> [dest]，dest 默认 APP_DIR（v1.23 安装/升级都同步到 releases/<version>）
+# sync_source <src> [dest]，dest 默认 APP_DIR（安装/升级都同步到 releases/<version>）
 sync_source() {
   local src="$1" dest="${2:-${APP_DIR}}"
   [[ -f "${src}/package.json" ]] || die "源目录不像是仓库根：${src}"
@@ -279,9 +287,8 @@ sync_source() {
   local excludes=(
     --exclude=.git --exclude=node_modules --exclude=.dev --exclude=dist
     --exclude=coverage --exclude=.env --exclude=.env.local --exclude=.env.development
-    --exclude=releases --exclude=data --exclude=.releases --exclude=.pnpm-store
-    --exclude=.pg-baseline-exception --exclude=.deploy.lock
-    --exclude='.pg-verify-api.log' --exclude='*.log'
+    --exclude=releases --exclude=data --exclude=web --exclude=.releases --exclude=.pnpm-store
+    --exclude=.deploy.lock --exclude='.pg-verify-api.log' --exclude='*.log'
   )
   if command -v rsync >/dev/null 2>&1; then
     rsync -a --delete "${excludes[@]}" "${src}/" "${dest}/"
@@ -291,8 +298,8 @@ sync_source() {
       --exclude=./.git --exclude=./node_modules --exclude=./.dev --exclude=./dist \
       --exclude=./apps/api/dist --exclude=./apps/web/dist --exclude=./coverage \
       --exclude=./.env --exclude=./.env.local --exclude=./.env.development \
-      --exclude=./releases --exclude=./data --exclude=./.releases --exclude=./.pnpm-store \
-      --exclude=./.pg-baseline-exception --exclude=./.deploy.lock \
+      --exclude=./releases --exclude=./data --exclude=./web --exclude=./.releases \
+      --exclude=./.pnpm-store --exclude=./.deploy.lock \
       --exclude=./.pg-verify-api.log --exclude='*.log' . |
       tar -C "${dest}" -xf -
   fi
@@ -301,7 +308,7 @@ sync_source() {
   fi
 }
 
-# ---- 依赖 / 构建（以 sudo -u botc 在指定 release 目录执行） ----
+# ---- 依赖 / 构建（以应用用户在指定 release 目录执行） ----
 pnpm_cmd() {
   local dir="$1"
   shift
@@ -328,7 +335,7 @@ build_app() {
   [[ -f "${dir}/apps/web/dist/index.html" ]] || die "构建后缺少 ${dir}/apps/web/dist/index.html"
 }
 
-# ---- release 目录（v1.23：releases/<version> + current/previous 软链） ----
+# ---- release 目录（releases/<version> + current/previous 软链） ----
 release_dir() { printf '%s/%s' "${RELEASES_DIR}" "$1"; }
 
 list_release_dirs() {
@@ -355,7 +362,7 @@ refresh_active_paths() {
   WEB_DIST="${WEB_DIR}/dist"
 }
 
-# 原子切换 current；旧 current 变成 previous（previous 只在成功校验后保留）
+# 原子切换 current；旧 current 变成 previous
 switch_current() {
   local version="$1" old
   [[ -n "${version}" ]] || die "switch_current 需要版本号"
@@ -371,7 +378,7 @@ switch_current() {
   log "current → ${version}${old:+（上一版 ${old}）}"
 }
 
-# 保留最近 N 个 release（默认 3），跳过 current/previous 与 keep 指定版本
+# 保留最近 N 个 release（默认 3），跳过 current/previous
 prune_release_dirs() {
   local keep="${1:-3}" idx=0 name cur prev
   cur="$(current_release_name)"
@@ -396,7 +403,7 @@ disk_free_mb() {
   df -Pm "${path}" | awk 'NR==2 {print $4}'
 }
 
-# 一次性 setup token：由 API 在 setup 模式启动时自行生成/重写（v1.23 契约），
+# 一次性 setup token：由 API 在 setup 模式启动时自行生成/重写，
 # 脚本只读取校验文件权限，不参与生成，避免覆盖后打印出作废口令。
 setup_token_read() {
   [[ -f "${SETUP_TOKEN_FILE}" ]] || return 1
@@ -417,6 +424,14 @@ wait_setup_token() {
     i=$((i + 1))
   done
   return 1
+}
+
+# ---- HTTP 健康检查 ----
+listen_host() { env_get HOST "$(env_get SETUP_HOST 0.0.0.0)"; }
+listen_port() { env_get PORT "$(env_get SETUP_PORT "${DEFAULT_PORT}")"; }
+
+local_health_url() {
+  printf 'http://%s:%s/healthz' "$(probe_host "$(listen_host)")" "$(listen_port)"
 }
 
 # 健康检查：setup 模式 {ok:true,mode:'setup',db:'not-configured'}，正常模式 {ok:true,db:'up'}
@@ -453,19 +468,29 @@ wait_healthy() {
   return 1
 }
 
-# ---- 静态资源同步到 1Panel 站点根（v1.23：root 同步，644/755，botc 与 1Panel 只读） ----
+wait_http() {
+  local url="$1" tries="${2:-30}" pause="${3:-2}" i
+  for ((i = 1; i <= tries; i++)); do
+    if curl -fsS --max-time 5 -o /dev/null "${url}"; then
+      log "健康检查通过：${url}（第 ${i} 次）"
+      return 0
+    fi
+    sleep "${pause}"
+  done
+  warn "健康检查失败：${url}（共 ${tries} 次）"
+  return 1
+}
+
+# ---- 静态资源同步（root 同步到 WEB_ROOT，644/755，API 进程只读） ----
 web_root() {
-  env_get WEB_ROOT ""
+  env_get WEB_ROOT "${DEFAULT_WEB_ROOT}"
 }
 
 sync_static() {
   local root tmp f base item name
   root="$(web_root)"
-  [[ -n "${root}" ]] || {
-    warn "WEB_ROOT 未配置，跳过静态资源同步（1Panel 站点根需指向本脚本的同步目标）"
-    return 0
-  }
-  [[ -d "${root}" ]] || die "WEB_ROOT 不存在：${root}（先在 1Panel 建静态站点）"
+  [[ -n "${root}" ]] || die "WEB_ROOT 为空（IP+端口安装会写入 ${DEFAULT_WEB_ROOT}）"
+  [[ -d "${root}" ]] || mkdir -p "${root}" || die "无法创建 WEB_ROOT：${root}"
   [[ -f "${WEB_DIST}/index.html" ]] || die "缺少 ${WEB_DIST}/index.html（先构建）"
   log "同步静态资源 → ${root}（root:root 644/755）"
 
@@ -485,13 +510,13 @@ sync_static() {
     cp -a "${item}" "${root}/${name}"
   done
 
-  # 3) 最后原子替换 index.html，避免 nginx 读到半个文件或短暂 600
+  # 3) 最后原子替换 index.html，避免读取方拿到半个文件或短暂 600
   tmp="${root}/.index.html.$$"
   cp "${WEB_DIST}/index.html" "${tmp}"
   chmod 644 "${tmp}"
   mv -T "${tmp}" "${root}/index.html"
 
-  # 4) 统一属主/权限：root:root，目录 755、文件 644（不给 botc 写权限）
+  # 4) 统一属主/权限：root:root，目录 755、文件 644（不给应用用户写权限）
   if [[ "$(id -u)" -eq 0 ]]; then
     chown -R root:root "${root}"
     find "${root}" -type d -exec chmod 755 {} +
@@ -515,27 +540,6 @@ restart_service() {
   unit_installed || die "${SYSTEMD_DIR}/${SERVICE}.service 未安装（先跑 install.sh）"
   log "重启服务：${SERVICE}"
   systemctl restart "${SERVICE}"
-}
-
-# ---- HTTP 健康检查（api 自带 /healthz，含 DB 连通） ----
-wait_http() {
-  local url="$1" tries="${2:-30}" pause="${3:-2}" i
-  for ((i = 1; i <= tries; i++)); do
-    if curl -fsS --max-time 5 -o /dev/null "${url}"; then
-      log "健康检查通过：${url}（第 ${i} 次）"
-      return 0
-    fi
-    sleep "${pause}"
-  done
-  warn "健康检查失败：${url}（共 ${tries} 次）"
-  return 1
-}
-
-local_health_url() {
-  local host port
-  host="$(env_get HOST 127.0.0.1)"
-  port="$(env_get PORT 8080)"
-  printf 'http://%s:%s/healthz' "${host}" "${port}"
 }
 
 # ---- Node / pnpm ----
@@ -599,26 +603,15 @@ ensure_node_pnpm() {
   install_pnpm
 }
 
-# 探测 1Panel 里的 PostgreSQL 容器（复用现有实例，不新建容器）
-detect_pg_container() {
-  local configured
-  configured="$(env_get PG_CONTAINER "")"
-  if [[ -n "${configured}" ]]; then
-    printf '%s' "${configured}"
-    return 0
-  fi
-  command -v docker >/dev/null 2>&1 || return 1
-  docker ps --format '{{.Names}}\t{{.Image}}\t{{.Ports}}' 2>/dev/null |
-    awk -F'\t' '$2 ~ /postgres/ && $3 ~ /5432/ {print $1; exit}'
-}
+# ---------------------------------------------------------------------------
+# PostgreSQL：使用目标环境已有实例（宿主机客户端），不涉及容器
+# 版本口径：支持 16 / 17 / 18（优先 18.7，以实际目标环境为准）；
+#           低于 16 或高于 18 一律在迁移前拦截，避免在未验证版本上跑迁移。
+# ---------------------------------------------------------------------------
+PG_MIN_MAJOR=16
+PG_MAX_MAJOR=18
+PG_PREFERRED="18.7"
 
-# ---------------------------------------------------------------------------
-# PostgreSQL 客户端封装：优先用数据库容器内的 pg_dump/pg_restore/psql（版本天然匹配），
-# 没有 docker 时退回宿主机客户端（要求客户端主版本 >= 服务端，否则 pg_dump 会拒绝）。
-# 调用顺序：pg_prepare → pg_run <命令> ...
-# ---------------------------------------------------------------------------
-PG_MODE=""
-PG_CONTAINER_NAME=""
 PG_USER=""
 PG_PASS=""
 PG_HOST=""
@@ -635,57 +628,45 @@ pg_fields() {
   '
 }
 
+pg_require_client() {
+  local tool missing=()
+  for tool in psql pg_dump pg_restore; do
+    command -v "${tool}" >/dev/null 2>&1 || missing+=("${tool}")
+  done
+  if ((${#missing[@]} > 0)); then
+    die "宿主机缺少 PostgreSQL 客户端：${missing[*]}
+  安装与目标库同主版本的客户端（PGDG 源），例如：
+    apt install postgresql-client-18   # 18.x 目标环境
+    apt install postgresql-client-16   # 最低兼容 16"
+  fi
+}
+
 pg_prepare() {
   require_cmd node
-  local uri container
+  local uri
   uri="$(env_get DATABASE_URL)"
-  [[ -n "${uri}" ]] || die "ENV_FILE 中没有 DATABASE_URL"
+  [[ -n "${uri}" ]] || die "${ENV_FILE} 中没有 DATABASE_URL（或 ${INSTANCE_FILE} 未写入连接串）"
   mapfile -t _pg < <(pg_fields "${uri}")
   PG_USER="${_pg[0]}"
   PG_PASS="${_pg[1]}"
   PG_HOST="${_pg[2]}"
   PG_PORT="${_pg[3]}"
   PG_DB="${_pg[4]}"
-  container="$(detect_pg_container || true)"
-  if [[ -n "${container}" ]]; then
-    PG_CONTAINER_NAME="${container}"
-    PG_MODE="container"
-    log "PostgreSQL 容器：${PG_CONTAINER_NAME}（库 ${PG_DB}，用户 ${PG_USER}）"
-    return 0
-  fi
-  local tool
-  for tool in pg_dump pg_restore psql; do
-    command -v "${tool}" >/dev/null 2>&1 || {
-      die "既找不到 PostgreSQL 容器（PG_CONTAINER 或 docker ps），也没有宿主机的 ${tool}。
-  方案一：在 .env 里指定 1Panel 的 PostgreSQL 容器名（docker ps 可查），脚本用 docker exec 调用容器内工具；
-  方案二：安装 PostgreSQL 18 客户端，如 apt install postgresql-client-18（PGDG 源）。"
-    }
-  done
-  PG_MODE="host"
+  [[ -n "${PG_DB}" ]] || die "DATABASE_URL 里解析不出库名"
+  pg_require_client
   log "PostgreSQL 客户端：宿主机 $(pg_dump --version | awk '{print $3}')（连 ${PG_HOST}:${PG_PORT}/${PG_DB}）"
 }
 
 pg_run() {
-  case "${PG_MODE}" in
-    container)
-      docker exec -i \
-        -e PGPASSWORD="${PG_PASS}" -e PGUSER="${PG_USER}" -e PGHOST=127.0.0.1 \
-        -e PGPORT="${PG_PORT}" -e PGDATABASE="${PG_DB}" \
-        "${PG_CONTAINER_NAME}" "$@"
-      ;;
-    host)
-      PGPASSWORD="${PG_PASS}" PGUSER="${PG_USER}" PGHOST="${PG_HOST}" PGPORT="${PG_PORT}" \
-        PGDATABASE="${PG_DB}" "$@"
-      ;;
-    *) die "pg_run 前必须先调用 pg_prepare" ;;
-  esac
+  [[ -n "${PG_DB}" ]] || die "pg_run 前必须先调用 pg_prepare"
+  PGPASSWORD="${PG_PASS}" PGUSER="${PG_USER}" PGHOST="${PG_HOST}" PGPORT="${PG_PORT}" \
+    PGDATABASE="${PG_DB}" "$@"
 }
 
-# 服务端主版本（供 pg_dump 版本兼容守卫与迁移脚本打印）
+# 服务端主版本（用应用自带的 pg 驱动，不依赖宿主机 psql）
 pg_server_version() {
   local uri="${DATABASE_URL:-$(env_get DATABASE_URL)}"
   [[ -n "${uri}" ]] || return 1
-  # 必须在 apps/api 下执行：用应用自带的 pg 驱动，不依赖宿主机 psql
   (
     cd "${API_DIR}" 2>/dev/null || exit 1
     DATABASE_URL="${uri}" node --input-type=module -e '
@@ -700,51 +681,36 @@ pg_server_version() {
 }
 
 pg_guard_client_version() {
-  [[ "${PG_MODE}" == "host" ]] || return 0
   local server client_major
-  server="$(pg_server_version)" || die "连不上数据库（检查 DATABASE_URL / 容器是否运行）"
+  server="$(pg_server_version)" || die "连不上数据库（检查 DATABASE_URL / PostgreSQL 是否运行）"
   client_major="$(pg_dump --version | awk '{print $3}' | cut -d. -f1)"
   if ((client_major < ${server%%.*})); then
     die "宿主机 pg_dump ${client_major} 低于服务端 ${server}，pg_dump 会拒绝执行。
-  改用容器内客户端：在 .env 设 PG_CONTAINER=<1Panel PG 容器名>，或升级 postgresql-client。"
+  安装与目标库同主版本的客户端：apt install postgresql-client-${server%%.*}"
   fi
 }
 
-# ---------------------------------------------------------------------------
-# 数据库版本口径（v2 补充）：
-#   基准 = PostgreSQL 16（CI、镜像、本地便携库都是 16）。
-#   非基准（如 1Panel 现有 18.7）只有在独立库上跑完"全量迁移 + 冒烟"并通过后，
-#   才允许作为 R1 生产库；放行证据写到 ${PG_EXCEPTION_MARKER}。
-#   迁移前必须过这道闸，未放行一律失败即停。
-# ---------------------------------------------------------------------------
-PG_BASELINE_MAJOR="${BOTC_PG_BASELINE_MAJOR:-16}"
-PG_EXCEPTION_MARKER="${APP_DIR}/.pg-baseline-exception"
+# 版本口径闸门：16-18 放行（18.7 为首选），其它版本必须在别处验证后再换库
+pg_version_supported() {
+  local major="$1"
+  [[ "${major}" =~ ^[0-9]+$ ]] || return 1
+  ((major >= PG_MIN_MAJOR && major <= PG_MAX_MAJOR))
+}
 
-pg_baseline_ok() {
+pg_version_gate() {
   local version major
-  version="$(pg_server_version 2>/dev/null)" || return 2
+  version="$(pg_server_version)" || die "迁移前检查失败：连不上数据库（检查 DATABASE_URL / PostgreSQL 状态）"
   major="${version%%.*}"
-  [[ "${major}" == "${PG_BASELINE_MAJOR}" ]] && return 0
-  [[ -f "${PG_EXCEPTION_MARKER}" ]] && grep -qx "major=${major}" "${PG_EXCEPTION_MARKER}" && return 0
-  return 1
-}
-
-pg_baseline_gate() {
-  local version major verified_at
-  version="$(pg_server_version)" || die "迁移前检查失败：连不上数据库（检查 DATABASE_URL / PG 容器状态）"
-  major="${version%%.*}"
-  if [[ "${major}" == "${PG_BASELINE_MAJOR}" ]]; then
-    log "迁移前检查：PostgreSQL ${version}（基准版本，放行）"
+  if pg_version_supported "${major}"; then
+    if [[ "${version}" == "${PG_PREFERRED}" ]]; then
+      log "迁移前检查：PostgreSQL ${version}（首选版本，放行）"
+    else
+      log "迁移前检查：PostgreSQL ${version}（支持范围 ${PG_MIN_MAJOR}-${PG_MAX_MAJOR}，放行）"
+    fi
     return 0
   fi
-  verified_at="$(grep -m1 '^verified_at=' "${PG_EXCEPTION_MARKER}" 2>/dev/null || true)"
-  verified_at="${verified_at#verified_at=}"
-  if [[ -f "${PG_EXCEPTION_MARKER}" ]] && grep -qx "major=${major}" "${PG_EXCEPTION_MARKER}"; then
-    log "迁移前检查：PostgreSQL ${version} 非基准版本，已通过兼容性验证（${verified_at:-时间未知}），放行"
-    return 0
-  fi
-  die "迁移前检查失败：当前 PostgreSQL ${version}，基准是 ${PG_BASELINE_MAJOR}，且没有 ${major} 的兼容性放行记录。
-  非基准版本必须先验证（在独立库上全量迁移 + 冒烟，不动生产库）：
-    sudo bash ${NATIVE_DIR}/migrate.sh --verify
-  验证不通过时改用原生 PostgreSQL 16（PGDG apt，端口 55433，不动现有 18 实例），见 README §10。"
+  die "迁移前检查失败：当前 PostgreSQL ${version}，支持范围 ${PG_MIN_MAJOR}-${PG_MAX_MAJOR}（首选 ${PG_PREFERRED}）。
+  低于 ${PG_MIN_MAJOR}：升级数据库主版本后重试（升级前必须先 backup.sh）。
+  高于 ${PG_MAX_MAJOR}：先在独立库上验证兼容性（sudo bash ${NATIVE_DIR}/migrate.sh --verify），
+  或改用 ${PG_PREFERRED} 实例。"
 }
