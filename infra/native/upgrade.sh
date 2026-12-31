@@ -296,7 +296,7 @@ if ! systemctl restart "${SERVICE}"; then
   warn "重启命令失败，尝试回滚上一版"
 else
   if wait_healthy 30 && [[ "${HEALTH_MODE}" == "normal" ]] &&
-    curl -fsS --max-time 5 -o /dev/null "http://$(env_get HOST 127.0.0.1):$(env_get PORT 8080)/api/config"; then
+    curl -fsS --max-time 5 -o /dev/null "http://$(env_get HOST 127.0.0.1):$(api_port)/api/config"; then
     log "健康检查通过（/healthz + /api/config）"
     {
       echo "{\"version\":\"${latest}\",\"builtAt\":\"$(date -Is)\",\"node\":\"$(node -v)\",\"source\":\"${SRC_ARG:-${REPO_URL}}\"}"

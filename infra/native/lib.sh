@@ -198,6 +198,60 @@ validate_env() {
   return 0
 }
 
+# ---------------------------------------------------------------------------
+# API 端口（v1.24：安装时自选，只允许 1024–65535，始终只绑回环）
+# 口径：--port 显式指定 > .env 里已有的合法 PORT > 默认 8080
+# ---------------------------------------------------------------------------
+DEFAULT_API_PORT=8080
+
+valid_port() {
+  [[ "$1" =~ ^[0-9]{1,5}$ ]] || return 1
+  local n=$((10#$1))
+  ((n >= 1024 && n <= 65535))
+}
+
+api_port() {
+  local port
+  port="$(env_get PORT "${DEFAULT_API_PORT}")"
+  if valid_port "${port}"; then printf '%s' "${port}"; else printf '%s' "${DEFAULT_API_PORT}"; fi
+}
+
+# 端口是否已有监听（不区分监听地址）
+port_in_use() {
+  local port="$1"
+  command -v ss >/dev/null 2>&1 || return 1
+  [[ -n "$(ss -ltnH "sport = :${port}" 2>/dev/null)" ]]
+}
+
+# 占用者摘要（无 ss -p 权限时可能为空，仍返回地址）
+port_holders() {
+  local port="$1"
+  command -v ss >/dev/null 2>&1 || return 0
+  ss -ltnpH "sport = :${port}" 2>/dev/null | awk '{print $4" "$6}' | sort -u | paste -sd ';' -
+}
+
+# 冲突判定：有监听，且不是本套件自己的 botc-api（重装/升级沿用同端口不算冲突）
+port_conflict() {
+  local port="$1"
+  port_in_use "${port}" || return 1
+  if service_active && [[ "$(api_port)" == "${port}" ]]; then
+    return 1
+  fi
+  return 0
+}
+
+# 把 1panel-site.conf 模板里的 @API_PORT@ / @WEB_ROOT@ 换成实际值，生成可直接粘贴的站点配置
+render_1panel_conf() { # <输出文件> [站点根]
+  local out="$1" root="${2:-}" tpl="${NATIVE_DIR}/1panel-site.conf" port
+  [[ -f "${tpl}" ]] || die "缺少 1Panel 配置模板：${tpl}"
+  port="$(api_port)"
+  root="${root:-$(web_root)}"
+  root="${root:-/opt/1panel/www/sites/botc.example.com/index}"
+  sed -e "s#@API_PORT@#${port}#g" -e "s#@WEB_ROOT@#${root}#g" "${tpl}" >"${out}"
+  chmod 644 "${out}"
+  log "已生成 1Panel 反代配置：${out}（upstream 127.0.0.1:${port}）"
+}
+
 # ---- 并发锁 ----
 acquire_lock() {
   mkdir -p "${APP_DIR}"
@@ -532,10 +586,9 @@ wait_http() {
 }
 
 local_health_url() {
-  local host port
+  local host
   host="$(env_get HOST 127.0.0.1)"
-  port="$(env_get PORT 8080)"
-  printf 'http://%s:%s/healthz' "${host}" "${port}"
+  printf 'http://%s:%s/healthz' "${host}" "$(api_port)"
 }
 
 # ---- Node / pnpm ----

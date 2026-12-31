@@ -4,15 +4,16 @@
 # 不建库、不问数据库、不问域名；API 以 setup 模式启动，数据库与首管由网页 /setup 完成。
 #
 # 用法：
-#   sudo bash infra/native/bootstrap.sh                    # 交互（只问站点根）
-#   sudo bash infra/native/bootstrap.sh --web-root DIR --yes
+#   sudo bash infra/native/bootstrap.sh                    # 交互（问站点根 + API 端口）
+#   sudo bash infra/native/bootstrap.sh --port 18080 --web-root DIR --yes
 #   sudo bash bootstrap.sh --from-github main --web-root DIR --yes   # 从公开仓库拉源码
 #
 # 参数：
 #   --from-github REF   下载 https://github.com/<repo>/archive/<REF>.tar.gz 到 /tmp 后安装
 #   --web-root DIR      1Panel 静态站点根目录（缺省自动探测唯一站点或询问）
+#   --port N            API 监听端口（1024–65535，只绑 127.0.0.1；非交互时缺省 8080）
 #   --version V         版本号（透传 install.sh）
-#   --yes               非交互（不再确认；仍会提示缺站点根时退出）
+#   --yes               非交互（端口取 --port，未给则沿用 .env / 8080；仍会提示缺站点根时退出）
 #   --rehearsal         预演（沙箱/CI，不装 systemd）
 #   --node-mirror URL / --npm-registry URL   国内镜像
 #
@@ -76,6 +77,7 @@ source "${SELF_DIR}/lib.sh"
 REPO_SLUG="${BOTC_REPO_SLUG:-forgetmelodyXL/Blood-on-the-Clocktower}"
 FROM_GITHUB=""
 WEB_ROOT_OPT=""
+PORT_OPT=""
 VERSION_OPT=""
 ASSUME_YES=0
 PASSTHRU=()
@@ -84,12 +86,13 @@ while (($# > 0)); do
   case "$1" in
     --from-github) shift; FROM_GITHUB="${1:-}" ;;
     --web-root) shift; WEB_ROOT_OPT="${1:-}" ;;
+    --port) shift; PORT_OPT="${1:-}" ;;
     --version) shift; VERSION_OPT="${1:-}" ;;
     --yes) ASSUME_YES=1; PASSTHRU+=(--yes) ;;
     --rehearsal) PASSTHRU+=(--rehearsal) ;;
     --node-mirror) shift; PASSTHRU+=(--node-mirror "${1:-}") ;;
     --npm-registry) shift; PASSTHRU+=(--npm-registry "${1:-}") ;;
-    -h | --help) sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "未知参数：$1（-h 查看用法）" ;;
   esac
   shift
@@ -179,7 +182,42 @@ if [[ ! -d "${WEB_ROOT_RESOLVED}" ]]; then
   warn "已创建 ${WEB_ROOT_RESOLVED}；若 1Panel 还没建站点，请在面板把站点目录指向它"
 fi
 
-INSTALL_ARGS=(--source "${SRC}" --web-root "${WEB_ROOT_RESOLVED}")
+# ---- API 端口：--port > 已装 .env > 交互询问（默认 8080）----
+resolve_port() {
+  local def ans holders
+  if [[ -n "${PORT_OPT}" ]]; then
+    valid_port "${PORT_OPT}" || die "--port 需为 1024–65535 的整数：${PORT_OPT}"
+    if port_conflict "${PORT_OPT}"; then
+      die "端口 ${PORT_OPT} 已被占用：$(port_holders "${PORT_OPT}")
+  换一个端口，或先停掉占用进程（ss -ltnp | grep :${PORT_OPT}）"
+    fi
+    printf '%s' "${PORT_OPT}"
+    return 0
+  fi
+  def="$(api_port)"
+  while true; do
+    ans=""
+    ask "API 监听端口（1024–65535，只绑 127.0.0.1）" "${def}" ans
+    if ! valid_port "${ans}"; then
+      say "端口需为 1024–65535 的整数，请重输"$'\n'
+      [[ -n "${TTY_DEV}" ]] || die "端口非法：${ans}（非交互模式请用 --port）"
+      continue
+    fi
+    if port_conflict "${ans}"; then
+      holders="$(port_holders "${ans}")"
+      say "端口 ${ans} 已被占用：${holders}，请重输"$'\n'
+      [[ -n "${TTY_DEV}" ]] || die "端口 ${ans} 已被占用：${holders}（非交互模式请用 --port 指定空闲端口）"
+      continue
+    fi
+    printf '%s' "${ans}"
+    return 0
+  done
+}
+
+API_PORT_RESOLVED="$(resolve_port)"
+log "API 端口：127.0.0.1:${API_PORT_RESOLVED}（写入 .env 的 PORT，systemd 沿用）"
+
+INSTALL_ARGS=(--source "${SRC}" --web-root "${WEB_ROOT_RESOLVED}" --port "${API_PORT_RESOLVED}")
 [[ -n "${VERSION_OPT}" ]] && INSTALL_ARGS+=(--version "${VERSION_OPT}")
 INSTALL_ARGS+=("${PASSTHRU[@]+"${PASSTHRU[@]}"}")
 ((ASSUME_YES == 1)) || INSTALL_ARGS+=(--yes)
@@ -192,9 +230,10 @@ cat <<EOF
 
 引导完成。剩余人工步骤（脚本不假装自动）：
   1) 1Panel → 网站：确认静态站点根目录 = ${WEB_ROOT_RESOLVED}
-  2) 配置文件贴入 ${NATIVE_DIR}/1panel-site.conf（/api、/socket.io 反代 127.0.0.1:8080 + WebSocket）
+  2) 1Panel → 网站 → 配置文件：粘贴 ${APP_DIR}/1panel-site.conf
+     （/api、/socket.io 反代 127.0.0.1:${API_PORT_RESOLVED} + WebSocket；已按所选端口生成）
   3) 申请 HTTPS 并强制跳转
   4) 打开 https://<域名>/setup，用上面打印的一次性 token 初始化数据库与首个管理员
-  5) 完成后确认：curl -fsS http://127.0.0.1:8080/healthz
+  5) 完成后确认：curl -fsS http://127.0.0.1:${API_PORT_RESOLVED}/healthz
 EOF
 exit 0

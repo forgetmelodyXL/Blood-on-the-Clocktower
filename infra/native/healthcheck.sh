@@ -47,7 +47,7 @@ else
 fi
 
 # 2) 本机 /healthz（API 自己查 DB）
-LOCAL_URL="$(local_health_url 2>/dev/null || echo 'http://127.0.0.1:8080/healthz')"
+LOCAL_URL="$(local_health_url)"
 if curl -fsS --max-time 5 -o /dev/null "${LOCAL_URL}"; then
   note_ok "healthz=200"
 else
@@ -55,7 +55,7 @@ else
 fi
 
 # 3) 端口暴露：只允许回环
-PORT_NUM="$(env_get PORT 8080 2>/dev/null || echo 8080)"
+PORT_NUM="$(api_port)"
 if command -v ss >/dev/null 2>&1; then
   binds="$(ss -ltnH "sport = :${PORT_NUM}" 2>/dev/null | awk '{print $4}' | tr '\n' ' ')"
   if [[ -z "${binds}" ]]; then

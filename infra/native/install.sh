@@ -10,6 +10,7 @@
 #   --web-root DIR     1Panel 站点根目录（写入 .env 的 WEB_ROOT，用于同步静态）
 #   --version V        发布版本号（默认 git 短 sha 或时间戳），目录 releases/<V>
 #   --source DIR       源目录（默认本脚本所在仓库根）
+#   --port N           API 监听端口（1024–65535，只绑 127.0.0.1；缺省沿用 .env，首次为 8080）
 #   --yes              非交互
 #   --skip-build       只铺源码/生成 .env/装 systemd，不装依赖/不构建
 #   --static-only      只把 current/apps/web/dist 同步到 WEB_ROOT 后退出
@@ -29,6 +30,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 SRC="${REPO_ROOT}"
 WEB_ROOT_ARG=""
 VERSION=""
+PORT_OPT=""
 ASSUME_YES=0
 SKIP_BUILD=0
 STATIC_ONLY=0
@@ -41,13 +43,14 @@ while (($# > 0)); do
     --source) shift; SRC="${1:-}" ;;
     --web-root) shift; WEB_ROOT_ARG="${1:-}" ;;
     --version) shift; VERSION="${1:-}" ;;
+    --port) shift; PORT_OPT="${1:-}" ;;
     --yes) ASSUME_YES=1 ;;
     --skip-build) SKIP_BUILD=1 ;;
     --static-only) STATIC_ONLY=1 ;;
     --rehearsal) REHEARSAL=1 ;;
     --node-mirror) shift; NODE_DIST_BASE_OVERRIDE="${1:-}" ;;
     --npm-registry) shift; NPM_REGISTRY_OVERRIDE="${1:-}" ;;
-    -h | --help) sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "未知参数：$1（-h 查看用法）" ;;
   esac
   shift
@@ -63,6 +66,21 @@ if ((STATIC_ONLY == 1)); then
   sync_static
   log "静态资源同步完成"
   exit 0
+fi
+
+# ---- API 端口：--port > .env 里已有的合法 PORT > 默认 8080（只绑回环）----
+if [[ -n "${PORT_OPT}" ]]; then
+  valid_port "${PORT_OPT}" || die "--port 需为 1024–65535 的整数：${PORT_OPT}"
+  API_PORT="${PORT_OPT}"
+elif [[ -f "${ENV_FILE}" ]] && valid_port "$(env_get PORT "")"; then
+  API_PORT="$(env_get PORT "")"
+  log "沿用 ${ENV_FILE} 中的 PORT=${API_PORT}（要换端口请加 --port）"
+else
+  API_PORT="${DEFAULT_API_PORT}"
+fi
+if port_conflict "${API_PORT}"; then
+  die "端口 ${API_PORT} 已被占用：$(port_holders "${API_PORT}")
+  换一个端口：bash $0 --port <1024–65535>；查看占用：ss -ltnp | grep :${API_PORT}"
 fi
 
 if ((REHEARSAL == 1)); then
@@ -86,9 +104,7 @@ OS_PRETTY="$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-unknow
 OS_ID="$(. /etc/os-release 2>/dev/null && printf '%s' "${ID:-}")"
 log "系统：${OS_PRETTY:-unknown}"
 [[ "${OS_ID}" == "ubuntu" ]] || warn "非 Ubuntu（脚本按 Ubuntu 22.04 验证）"
-if ss -ltnH 2>/dev/null | awk '{print $4}' | grep -qE '^(0\.0\.0\.0|\*|\[::\]):8080$'; then
-  warn "8080 已被非回环地址占用，请确认不是另一个服务（本套件只允许 127.0.0.1:8080）"
-fi
+log "API 端口：127.0.0.1:${API_PORT}（只绑回环）"
 mem_avail_mb="$(awk '/MemAvailable/ {printf "%d", $2/1024}' /proc/meminfo)"
 swap_mb="$(awk '/SwapTotal/ {printf "%d", $2/1024}' /proc/meminfo)"
 if ((mem_avail_mb < 1600 && swap_mb < 1024)); then
@@ -132,7 +148,8 @@ else
   fi
 fi
 env_set HOST "127.0.0.1"
-env_set PORT "8080"
+env_set PORT "${API_PORT}"
+log "已写入 ${ENV_FILE}：HOST=127.0.0.1 PORT=${API_PORT}（systemd 通过 EnvironmentFile 沿用）"
 env_set NODE_ENV "production"
 env_set TRUST_PROXY "true"
 env_set BOTC_DATA_DIR "${DATA_DIR}"
@@ -217,12 +234,18 @@ else
   warn "WEB_ROOT 为空：建好 1Panel 站点后执行 sudo bash ${NATIVE_DIR}/install.sh --static-only"
 fi
 
+SITE_CONF="${APP_DIR}/1panel-site.conf"
+render_1panel_conf "${SITE_CONF}" "${WEB_ROOT_ARG:-$(web_root)}" ||
+  warn "1Panel 反代配置生成失败：按 ${NATIVE_DIR}/1panel-site.conf 模板手工替换 @API_PORT@ 为 ${API_PORT}"
+
 cat <<EOF
 
 安装完成。
   版本      : ${VERSION}（${CURRENT_LINK} → releases/${VERSION}）
-  服务      : ${SERVICE}（127.0.0.1:8080）
+  服务      : ${SERVICE}（127.0.0.1:${API_PORT}）
+  端口      : ${API_PORT}（写入 ${ENV_FILE} 的 PORT，systemd 沿用）
   数据目录  : ${DATA_DIR}
+  反代配置  : ${SITE_CONF}（upstream 127.0.0.1:${API_PORT}）
   setup 状态: $(instance_exists && echo "已初始化（instance.json 存在）" || echo "等待网页 /setup 初始化")
 EOF
 
@@ -233,7 +256,7 @@ if [[ -n "${SETUP_TOKEN}" ]]; then
   ${SETUP_TOKEN}
 
 下一步：
-  1) 在 1Panel 建静态站点（根目录 ${WEB_ROOT_ARG:-<站点根>}），反代 /api、/socket.io 到 127.0.0.1:8080
+  1) 在 1Panel 建静态站点（根目录 ${WEB_ROOT_ARG:-<站点根>}），反代 /api、/socket.io 到 127.0.0.1:${API_PORT}
   2) 配 HTTPS 后打开 https://<域名>/setup，填入数据库信息并创建首个管理员
   3) finish 后后端写 ${INSTANCE_FILE}、删 token 并退出，由 systemd 拉起进入正常模式
 EOF
@@ -244,7 +267,7 @@ cat <<EOF
 本机验收：
   curl -fsS $(local_health_url) && echo OK
   systemctl status ${SERVICE} --no-pager
-  ss -ltn | grep 8080          # 只应出现 127.0.0.1:8080
+  ss -ltn | grep ${API_PORT}          # 只应出现 127.0.0.1:${API_PORT}
 
 日常运维：
   升级   sudo bash ${NATIVE_DIR}/upgrade.sh --check
@@ -252,3 +275,16 @@ cat <<EOF
   备份   sudo bash ${NATIVE_DIR}/backup.sh
   巡检   sudo bash ${NATIVE_DIR}/healthcheck.sh
 EOF
+
+if [[ -f "${SITE_CONF}" ]]; then
+  cat <<EOF
+
+------------------------------------------------------------------
+1Panel 反代配置（已按端口 ${API_PORT} 生成，可直接粘贴到：
+  1Panel → 网站 → <站点> → 配置文件）
+  粘贴前请替换：botc.example.com → 你的域名；root → 你的站点根目录
+  文件：${SITE_CONF}
+------------------------------------------------------------------
+EOF
+  cat "${SITE_CONF}"
+fi
